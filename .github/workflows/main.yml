@@ -1,0 +1,23 @@
+Name: Android Build
+On:
+Push:
+Branches: [ main ]
+Jobs:
+Build:
+Runs-on: ubuntu-latest
+Steps:
+- Uses: actions/checkout@v3
+- Name: Set up JDK 17
+Uses: actions/setup-java@v3
+With:
+Java-version: '17'
+Distribution: 'temurin'
+- Name: Grant execute permission for gradlew
+Run: chmod +x gradlew
+- Name: Build APK
+Run: ./gradlew assembleDebug
+- Name: Upload APK
+Uses: actions/upload-artifact@v3
+With:
+Name: app-debug
+Path: app/build/outputs/apk/debug/app-debug.apk
