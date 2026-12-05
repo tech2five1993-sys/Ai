@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>YASMIN 3D Forge</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 34%, #1f113b 0%, #0d0919 52%, #050409 100%);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #f5f3ff;
+    touch-action: none;
+  }
+  #stage {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+  }
+  #engineBadge {
+    position: fixed; top: 12px; left: 12px; z-index: 10;
+    padding: 5px 10px; border-radius: 999px;
+    background: rgba(16, 14, 27, 0.72);
+    border: 1px solid rgba(168, 85, 247, 0.45);
+    font-size: 11px; letter-spacing: 0.6px; color: #e9d5ff;
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="engineBadge">3D FORGE · INITIALIZING</div>
+
+<script>
+(function () {
+  const STATE_COLORS = {
+    idle:       { primary: 0xa855f7, secondary: 0x38bdf8, eye: '#c084fc', glow: '#9333ea' },
+    listening:  { primary: 0x38bdf8, secondary: 0xa855f7, eye: '#38bdf8', glow: '#0ea5e9' },
+    thinking:   { primary: 0xc084fc, secondary: 0xf472b6, eye: '#e879f9', glow: '#a855f7' },
+    processing: { primary: 0x818cf8, secondary: 0x22d3ee, eye: '#67e8f9', glow: '#6366f1' },
+    speaking:   { primary: 0xd946ef, secondary: 0x38bdf8, eye: '#f0abfc', glow: '#c026d3' },
+    happy:      { primary: 0x34d399, secondary: 0xc084fc, eye: '#6ee7b7', glow: '#10b981' },
+    confused:   { primary: 0xfbbf24, secondary: 0xa855f7, eye: '#fcd34d', glow: '#f59e0b' },
+    error:      { primary: 0xfb7185, secondary: 0xf43f5e, eye: '#fda4af', glow: '#e11d48' },
+    sleeping:   { primary: 0x6d28d9, secondary: 0x312e81, eye: '#7c3aed', glow: '#4c1d95' }
+  };
+
+  const avatar = {
+    state: 'idle',
+    lipSync: 0,
+    targetYaw: 0,
+    targetPitch: 0,
+    yaw: 0,
+    pitch: 0,
+    blink: 0,
+    nextBlinkAt: performance.now() + 2200,
+    gazeX: 0,
+    gazeY: 0,
+    nextGazeAt: performance.now() + 1800,
+    lightingPreset: 'cyber',
+    dragging: false,
+    lastX: 0,
+    lastY: 0
+  };
+
+  function notifyBridge(fnName, arg) {
+    try {
+      if (window.ForgeBridge && typeof window.ForgeBridge[fnName] === 'function') {
+        if (arg !== undefined) window.ForgeBridge[fnName](String(arg));
+        else window.ForgeBridge[fnName]();
+      }
+    } catch (_) {}
+  }
+
+  window.setAvatarState = function (stateKey) {
+    const key = (stateKey || 'idle').toLowerCase();
+    avatar.state = STATE_COLORS[key] ? key : 'idle';
+    notifyBridge('onStateChanged', avatar.state);
+  };
+
+  window.setLipSync = function (level) {
+    const v = parseFloat(level);
+    avatar.lipSync = isNaN(v) ? 0 : Math.max(0, Math.min(1, v));
+  };
+
+  window.resetCamera = function () {
+    avatar.targetYaw = 0;
+    avatar.targetPitch = 0;
+  };
+
+  window.setLightingPreset = function (preset) {
+    avatar.lightingPreset = preset || 'cyber';
+  };
+
+  // Drag orbit + tap detection
+  let downX = 0, downY = 0;
+  window.addEventListener('pointerdown', (e) => {
+    avatar.dragging = true;
+    avatar.lastX = downX = e.clientX;
+    avatar.lastY = downY = e.clientY;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!avatar.dragging) return;
+    const dx = e.clientX - avatar.lastX;
+    const dy = e.clientY - avatar.lastY;
+    avatar.lastX = e.clientX;
+    avatar.lastY = e.clientY;
+    avatar.targetYaw = Math.max(-0.85, Math.min(0.85, avatar.targetYaw + dx * 0.008));
+    avatar.targetPitch = Math.max(-0.45, Math.min(0.45, avatar.targetPitch + dy * 0.006));
+  });
+  window.addEventListener('pointerup', (e) => {
+    avatar.dragging = false;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) < 10) {
+      notifyBridge('onAvatarTapped');
+    }
+  });
+
+  function updateBiology(now) {
+    if (avatar.state === 'sleeping') {
+      avatar.blink += (1 - avatar.blink) * 0.12;
+    } else {
+      if (now >= avatar.nextBlinkAt) {
+        avatar.blink = 1;
+        avatar.nextBlinkAt = now + 2400 + Math.random() * 2800;
+      } else {
+        avatar.blink += (0 - avatar.blink) * 0.22;
+      }
+    }
+
+    if (now >= avatar.nextGazeAt) {
+      if (avatar.state === 'thinking') {
+        avatar.gazeX = (Math.random() > 0.5 ? 0.25 : -0.25);
+        avatar.gazeY = 0.22;
+      } else if (avatar.state === 'confused') {
+        avatar.gazeX = -0.28;
+        avatar.gazeY = 0.08;
+      } else {
+        avatar.gazeX = (Math.random() - 0.5) * 0.24;
+        avatar.gazeY = (Math.random() - 0.5) * 0.14;
+      }
+      avatar.nextGazeAt = now + 1500 + Math.random() * 2200;
+    }
+
+    avatar.yaw += (avatar.targetYaw - avatar.yaw) * 0.09;
+    avatar.pitch += (avatar.targetPitch - avatar.pitch) * 0.09;
+  }
+
+  function startThreeJsEngine() {
+    const stage = document.getElementById('stage');
+    const badge = document.getElementById('engineBadge');
+    const THREE = window.THREE;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0.12, 4.7);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    stage.innerHTML = '';
+    stage.appendChild(renderer.domElement);
+
+    // Lighting
+    const ambient = new THREE.AmbientLight(0xd8b4fe, 0.72);
+    scene.add(ambient);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
+    keyLight.position.set(2.4, 3.2, 4.2);
+    scene.add(keyLight);
+    const rimViolet = new THREE.PointLight(0xa855f7, 3.2, 12);
+    rimViolet.position.set(-2.5, 1.4, -1.2);
+    scene.add(rimViolet);
+    const rimCyan = new THREE.PointLight(0x38bdf8, 2.4, 12);
+    rimCyan.position.set(2.6, -0.4, 1.4);
+    scene.add(rimCyan);
+
+    // Root Character Group
+    const root = new THREE.Group();
+    scene.add(root);
+
+    // Stylized sculpted female bust / shoulders
+    const suitMat = new THREE.MeshStandardMaterial({
+      color: 0x161129, metalness: 0.55, roughness: 0.32, emissive: 0x240b46, emissiveIntensity: 0.35
+    });
+    const skinMat = new THREE.MeshStandardMaterial({
+      color: 0xf4dcd1, metalness: 0.08, roughness: 0.42
+    });
+    const hairMat = new THREE.MeshStandardMaterial({
+      color: 0x1e1136, metalness: 0.35, roughness: 0.38, emissive: 0x2e1065, emissiveIntensity: 0.45
+    });
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: 0xc084fc, emissive: 0xa855f7, emissiveIntensity: 1.5, roughness: 0.15
+    });
+
+    // Shoulders & futuristic collar
+    const shoulders = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.92, 0.78, 36), suitMat);
+    shoulders.scale.set(1.25, 1, 0.62);
+    shoulders.position.set(0, -1.28, -0.05);
+    root.add(shoulders);
+
+    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.028, 16, 48), glowMat);
+    collarRing.rotation.x = Math.PI / 2.2;
+    collarRing.position.set(0, -0.92, 0.04);
+    root.add(collarRing);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.25, 0.55, 28), skinMat);
+    neck.position.set(0, -0.74, -0.02);
+    root.add(neck);
+
+    // Head Pivot
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.05, 0);
+    root.add(headGroup);
+
+    // Sculpted female cranium + softer jaw taper
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.76, 40, 40), skinMat);
+    cranium.scale.set(0.92, 1.08, 0.95);
+    headGroup.add(cranium);
+
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.42, 32, 32), skinMat);
+    chin.scale.set(0.95, 1.02, 0.85);
+    chin.position.set(0, -0.44, 0.24);
+    headGroup.add(chin);
+
+    // Sleek futuristic bob / flowing amethyst hair shell
+    const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.83, 36, 36, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
+    hairCrown.scale.set(0.98, 1.07, 1.02);
+    hairCrown.position.set(0, 0.08, -0.07);
+    headGroup.add(hairCrown);
+
+    const hairBack = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.68, 1.18, 32, 1, true, Math.PI * 0.58, Math.PI * 1.84), hairMat);
+    hairBack.position.set(0, -0.42, -0.14);
+    headGroup.add(hairBack);
+
+    // Side hair strands framing face
+    [-1, 1].forEach((side) => {
+      const strand = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.72, 12, 18), hairMat);
+      strand.position.set(side * 0.64, -0.25, 0.16);
+      strand.rotation.z = side * 0.16;
+      headGroup.add(strand);
+    });
+
+    // Holographic tiara / neural headband
+    const tiara = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.022, 12, 64, Math.PI * 1.15), glowMat);
+    tiara.rotation.z = -Math.PI * 0.075;
+    tiara.rotation.x = 0.55;
+    tiara.position.set(0, 0.34, 0.15);
+    headGroup.add(tiara);
+
+    // Eyes (sclera + glowing iris + pupils + animated eyelids)
+    const irisMat = new THREE.MeshStandardMaterial({
+      color: 0xc084fc, emissive: 0xa855f7, emissiveIntensity: 1.4, roughness: 0.1
+    });
+    const scleraMat = new THREE.MeshStandardMaterial({ color: 0xfdfcff, roughness: 0.2 });
+    const pupilMat = new THREE.MeshStandardMaterial({ color: 0x0b0618, roughness: 0.1 });
+    const lidMat = new THREE.MeshStandardMaterial({ color: 0xebd0c5, roughness: 0.45 });
+    const browMat = new THREE.MeshStandardMaterial({ color: 0x2a144d, roughness: 0.5 });
+
+    const leftEyeGroup = new THREE.Group();
+    const rightEyeGroup = new THREE.Group();
+    leftEyeGroup.position.set(-0.26, 0.05, 0.64);
+    rightEyeGroup.position.set(0.26, 0.05, 0.64);
+    headGroup.add(leftEyeGroup, rightEyeGroup);
+
+    const leftLid = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), lidMat);
+    const rightLid = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), lidMat);
+    const leftIris = new THREE.Group();
+    const rightIris = new THREE.Group();
+
+    [[leftEyeGroup, leftIris, leftLid], [rightEyeGroup, rightIris, rightLid]].forEach(([eg, ig, lid]) => {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.125, 24, 24), scleraMat);
+      sclera.scale.set(1.18, 0.88, 0.55);
+      eg.add(sclera);
+
+      const iris = new THREE.Mesh(new THREE.CircleGeometry(0.068, 24), irisMat);
+      iris.position.z = 0.072;
+      const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.032, 20), pupilMat);
+      pupil.position.z = 0.076;
+      const sparkle = new THREE.Mesh(new THREE.CircleGeometry(0.014, 12), scleraMat);
+      sparkle.position.set(0.022, 0.024, 0.08);
+      ig.add(iris, pupil, sparkle);
+      eg.add(ig);
+
+      lid.scale.set(1.24, 0.05, 0.65);
+      lid.position.set(0, 0.09, 0.02);
+      eg.add(lid);
+    });
+
+    // Expressive eyebrows
+    const leftBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.18, 8, 12), browMat);
+    leftBrow.rotation.z = Math.PI / 2 + 0.08;
+    leftBrow.position.set(-0.26, 0.23, 0.67);
+    const rightBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.18, 8, 12), browMat);
+    rightBrow.rotation.z = Math.PI / 2 - 0.08;
+    rightBrow.position.set(0.26, 0.23, 0.67);
+    headGroup.add(leftBrow, rightBrow);
+
+    // Subtle sculpted nose
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 18), skinMat);
+    nose.rotation.x = Math.PI * 0.35;
+    nose.position.set(0, -0.11, 0.72);
+    headGroup.add(nose);
+
+    // Articulated Lip-Sync Mouth
+    const lipMat = new THREE.MeshStandardMaterial({
+      color: 0xd97398, emissive: 0x6b1d47, emissiveIntensity: 0.35, roughness: 0.3
+    });
+    const mouthCavityMat = new THREE.MeshStandardMaterial({ color: 0x260824, roughness: 0.8 });
+    const mouthGroup = new THREE.Group();
+    mouthGroup.position.set(0, -0.32, 0.65);
+    headGroup.add(mouthGroup);
+
+    const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.17, 8, 16), lipMat);
+    upperLip.rotation.z = Math.PI / 2;
+    upperLip.position.y = 0.016;
+    const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.15, 8, 16), lipMat);
+    lowerLip.rotation.z = Math.PI / 2;
+    lowerLip.position.y = -0.02;
+    const mouthCavity = new THREE.Mesh(new THREE.SphereGeometry(0.085, 18, 14), mouthCavityMat);
+    mouthCavity.scale.set(1.2, 0.1, 0.45);
+    mouthCavity.position.z = -0.015;
+    mouthGroup.add(mouthCavity, upperLip, lowerLip);
+
+    // Orbiting Holographic Neural Halo Rings
+    const ringMat1 = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.62 });
+    const ringMat2 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48 });
+    const halo1 = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.012, 12, 96), ringMat1);
+    const halo2 = new THREE.Mesh(new THREE.TorusGeometry(1.66, 0.008, 12, 96), ringMat2);
+    halo1.rotation.x = 1.2;
+    halo2.rotation.x = -0.9;
+    halo2.rotation.y = 0.4;
+    scene.add(halo1, halo2);
+
+    // Starfield / Energy Particles
+    const pCount = 120;
+    const pGeo = new THREE.BufferGeometry();
+    const pPos = new Float32Array(pCount * 3);
+    for (let i = 0; i < pCount; i++) {
+      const r = 1.8 + Math.random() * 2.2;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = (Math.random() - 0.5) * Math.PI;
+      pPos[i * 3] = Math.cos(theta) * Math.cos(phi) * r;
+      pPos[i * 3 + 1] = Math.sin(phi) * r;
+      pPos[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r - 1.0;
+    }
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    const particles = new THREE.Points(
+      pGeo,
+      new THREE.PointsMaterial({ color: 0xc084fc, size: 0.032, transparent: true, opacity: 0.72 })
+    );
+    scene.add(particles);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    badge.textContent = '3D FORGE · THREE.JS WEBGL';
+    notifyBridge('onAvatarReady');
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const t = now * 0.001;
+      updateBiology(now);
+
+      const cfg = STATE_COLORS[avatar.state] || STATE_COLORS.idle;
+      rimViolet.color.setHex(cfg.primary);
+      rimCyan.color.setHex(cfg.secondary);
+      glowMat.emissive.setHex(cfg.primary);
+      irisMat.emissive.setHex(cfg.primary);
+      ringMat1.color.setHex(cfg.primary);
+      ringMat2.color.setHex(cfg.secondary);
+
+      if (avatar.lightingPreset === 'studio') {
+        ambient.intensity = 1.05;
+        keyLight.intensity = 1.5;
+      } else if (avatar.lightingPreset === 'neon') {
+        ambient.intensity = 0.45;
+        keyLight.intensity = 0.85;
+        rimViolet.intensity = 4.4;
+      } else {
+        ambient.intensity = 0.72;
+        keyLight.intensity = 1.25;
+        rimViolet.intensity = 3.2;
+      }
+
+      // Natural breathing & state-specific head motion
+      const breathe = Math.sin(t * 2.0) * 0.035;
+      root.position.y = breathe;
+
+      let statePitch = 0, stateYaw = 0, stateRoll = 0;
+      if (avatar.state === 'listening') {
+        stateRoll = Math.sin(t * 2.4) * 0.07;
+        statePitch = -0.05;
+      } else if (avatar.state === 'thinking' || avatar.state === 'processing') {
+        stateYaw = Math.sin(t * 1.6) * 0.14;
+        statePitch = -0.10;
+      } else if (avatar.state === 'happy') {
+        statePitch = Math.sin(t * 5.0) * 0.06;
+      } else if (avatar.state === 'confused') {
+        stateRoll = 0.18;
+      } else if (avatar.state === 'error') {
+        stateYaw = Math.sin(t * 18.0) * 0.06;
+      } else if (avatar.state === 'sleeping') {
+        statePitch = 0.24;
+      } else {
+        stateYaw = Math.sin(t * 0.8) * 0.06;
+      }
+
+      headGroup.rotation.y = avatar.yaw + stateYaw;
+      headGroup.rotation.x = avatar.pitch + statePitch;
+      headGroup.rotation.z = stateRoll;
+
+      // Eye gaze & natural blinking
+      leftIris.position.x = avatar.gazeX * 0.12;
+      leftIris.position.y = avatar.gazeY * 0.08;
+      rightIris.position.x = avatar.gazeX * 0.12;
+      rightIris.position.y = avatar.gazeY * 0.08;
+
+      const lidScaleY = 0.04 + avatar.blink * 0.92;
+      leftLid.scale.y = lidScaleY;
+      rightLid.scale.y = lidScaleY;
+      leftLid.position.y = 0.09 - avatar.blink * 0.09;
+      rightLid.position.y = 0.09 - avatar.blink * 0.09;
+
+      // Brow expressions
+      if (avatar.state === 'happy') {
+        leftBrow.position.y = 0.26; rightBrow.position.y = 0.26;
+        leftBrow.rotation.z = Math.PI / 2 + 0.12; rightBrow.rotation.z = Math.PI / 2 - 0.12;
+      } else if (avatar.state === 'confused') {
+        leftBrow.position.y = 0.28; rightBrow.position.y = 0.21;
+        leftBrow.rotation.z = Math.PI / 2 + 0.22; rightBrow.rotation.z = Math.PI / 2 + 0.08;
+      } else if (avatar.state === 'error') {
+        leftBrow.position.y = 0.21; rightBrow.position.y = 0.21;
+        leftBrow.rotation.z = Math.PI / 2 - 0.18; rightBrow.rotation.z = Math.PI / 2 + 0.18;
+      } else {
+        leftBrow.position.y = 0.23; rightBrow.position.y = 0.23;
+        leftBrow.rotation.z = Math.PI / 2 + 0.08; rightBrow.rotation.z = Math.PI / 2 - 0.08;
+      }
+
+      // Lip synchronization & expression mouth morphing
+      const speakingOpen = avatar.state === 'speaking'
+        ? Math.max(avatar.lipSync, 0.25 + Math.abs(Math.sin(t * 14.0)) * 0.45)
+        : 0;
+      const smileCurve = avatar.state === 'happy' ? 0.035 : (avatar.state === 'error' ? -0.025 : 0.01);
+
+      upperLip.position.y = 0.016 + speakingOpen * 0.045;
+      lowerLip.position.y = -0.02 - speakingOpen * 0.085 + smileCurve * 0.4;
+      mouthCavity.scale.y = 0.06 + speakingOpen * 1.05;
+      mouthGroup.scale.x = avatar.state === 'happy' ? 1.22 : (avatar.state === 'confused' ? 0.8 : 1.0);
+
+      // Orbital halo & particles
+      const haloSpeed = (avatar.state === 'processing' || avatar.state === 'thinking') ? 2.4 : (avatar.state === 'speaking' ? 1.5 : 0.55);
+      halo1.rotation.z += 0.008 * haloSpeed;
+      halo1.rotation.y = Math.sin(t * 0.7) * 0.35;
+      halo2.rotation.z -= 0.006 * haloSpeed;
+      const pulse = 1 + (avatar.state === 'listening' || avatar.state === 'speaking' ? Math.sin(t * 8) * 0.04 + avatar.lipSync * 0.08 : Math.sin(t * 2) * 0.015);
+      halo1.scale.setScalar(pulse);
+      particles.rotation.y += 0.002 * haloSpeed;
+
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  }
+
+  // Zero-dependency Canvas 3D Holographic Engine fallback (if CDN blocked/offline)
+  function startFallback3DEngine() {
+    const stage = document.getElementById('stage');
+    const badge = document.getElementById('engineBadge');
+    const canvas = document.createElement('canvas');
+    stage.innerHTML = '';
+    stage.appendChild(canvas);
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      canvas.style.width = window.innerWidth + 'px';
+      canvas.style.height = window.innerHeight + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+    badge.textContent = '3D FORGE · HOLOGRAPHIC ENGINE';
+    notifyBridge('onAvatarReady');
+
+    function draw(now) {
+      requestAnimationFrame(draw);
+      updateBiology(now);
+      const t = now * 0.001;
+      const w = window.innerWidth, h = window.innerHeight;
+      const cx = w * 0.5, cy = h * 0.46;
+      const scale = Math.min(w, h) * 0.28;
+      const cfg = STATE_COLORS[avatar.state] || STATE_COLORS.idle;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Ambient holographic aura
+      const aura = ctx.createRadialGradient(cx, cy, scale * 0.15, cx, cy, scale * 1.9);
+      aura.addColorStop(0, cfg.glow + '55');
+      aura.addColorStop(0.55, '#3b176430');
+      aura.addColorStop(1, 'transparent');
+      ctx.fillStyle = aura;
+      ctx.fillRect(0, 0, w, h);
+
+      // Rotating 3D orbital rings
+      ctx.save();
+      ctx.translate(cx, cy);
+      for (let i = 0; i < 2; i++) {
+        ctx.save();
+        ctx.rotate((i === 0 ? 1 : -1) * t * 0.45 + i * 0.8);
+        ctx.scale(1, 0.34);
+        ctx.beginPath();
+        ctx.arc(0, 0, scale * (1.28 + i * 0.22), 0, Math.PI * 2);
+        ctx.strokeStyle = i === 0 ? cfg.eye + '88' : '#38bdf866';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const ox = avatar.yaw * scale * 0.35;
+      const oy = avatar.pitch * scale * 0.25 + Math.sin(t * 2) * 5;
+
+      // Hair silhouette
+      ctx.beginPath();
+      ctx.ellipse(ox * 0.4, oy + scale * 0.04, scale * 0.72, scale * 0.86, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#1e1038';
+      ctx.fill();
+      ctx.strokeStyle = cfg.eye + '80';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Face contour
+      const faceGrad = ctx.createRadialGradient(ox - 12, oy - 18, 10, ox, oy, scale * 0.65);
+      faceGrad.addColorStop(0, '#fae4da');
+      faceGrad.addColorStop(1, '#d4b2a7');
+      ctx.beginPath();
+      ctx.ellipse(ox, oy + scale * 0.05, scale * 0.54, scale * 0.66, 0, 0, Math.PI * 2);
+      ctx.fillStyle = faceGrad;
+      ctx.fill();
+
+      // Eyes + natural blinking
+      const eyeOpen = Math.max(0.06, 1 - avatar.blink);
+      [-1, 1].forEach((side) => {
+        const ex = ox + side * scale * 0.21;
+        const ey = oy - scale * 0.02;
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.scale(1, eyeOpen);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, scale * 0.1, scale * 0.075, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(avatar.gazeX * 8, avatar.gazeY * 5, scale * 0.052, 0, Math.PI * 2);
+        ctx.fillStyle = cfg.eye;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(avatar.gazeX * 8, avatar.gazeY * 5, scale * 0.024, 0, Math.PI * 2);
+        ctx.fillStyle = '#090414';
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // Lip-synced mouth
+      const open = avatar.state === 'speaking' ? Math.max(avatar.lipSync, 0.2 + Math.abs(Math.sin(t * 14)) * 0.5) : 0;
+      ctx.beginPath();
+      ctx.ellipse(ox, oy + scale * 0.3, scale * 0.13, scale * (0.025 + open * 0.085), 0, 0, Math.PI * 2);
+      ctx.fillStyle = open > 0.1 ? '#3b0a32' : '#d97398';
+      ctx.fill();
+      ctx.strokeStyle = '#e8799f';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+    requestAnimationFrame(draw);
+  }
+
+  // Load Three.js from CDN with graceful automatic fallback to local 3D engine
+  const script = document.createElement('script');
+  script.src = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js';
+  let started = false;
+  const fallbackTimer = setTimeout(() => {
+    if (!started) {
+      started = true;
+      startFallback3DEngine();
+    }
+  }, 3500);
+
+  script.onload = () => {
+    if (!started && window.THREE) {
+      started = true;
+      clearTimeout(fallbackTimer);
+      try {
+        startThreeJsEngine();
+      } catch (_) {
+        startFallback3DEngine();
+      }
+    }
+  };
+  script.onerror = () => {
+    if (!started) {
+      started = true;
+      clearTimeout(fallbackTimer);
+      startFallback3DEngine();
+    }
+  };
+  document.head.appendChild(script);
+})();
+</script>
+</body>
+</html>

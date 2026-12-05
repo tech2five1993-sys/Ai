@@ -1,0 +1,6 @@
+{
+  "name": "Yasmin AI",
+  "description": "Personal AI operating assistant with interactive 3D Three.js avatar, multi-provider AI (Gemini, Groq, ElevenLabs), Room permanent memory, Hindi/English/Hinglish Voice AI, and Android automation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
