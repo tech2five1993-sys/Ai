@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "56558742692",
+    "project_id": "yasmin-ai-764e6",
+    "storage_bucket": "yasmin-ai-764e6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:56558742692:android:b08d72e9fec465ad5e4a31",
+        "android_client_info": {
+          "package_name": "com.lia.ai"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCUNDZrA8BARIgHpSZqGlTXEXnwhxfG2Os"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
