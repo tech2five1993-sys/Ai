@@ -40,9 +40,18 @@ class AIBrainManager(
         liveVoiceMode: Boolean = false
     ): String {
         val memoryContext = if (userQuery.isNotBlank()) memoryManager.buildMemoryContextPrompt(userQuery) else ""
+        val activeSkills = memoryManager.getMemoriesByCategory(com.example.core.MemoryCategory.SKILL)
         return buildString {
             appendLine("You are ${settings.assistantName}, a futuristic, expressive personal Android AI assistant.")
-            appendLine("The user's name is ${settings.userName}. Address them naturally as ${settings.userName} when appropriate.")
+            appendLine("The user's name is ${settings.userName} (${settings.userGender.label}). Address them naturally as ${settings.userName} when appropriate.")
+            if (settings.userMobileNumber.isNotBlank()) appendLine("User Mobile Number: ${settings.userMobileNumber}")
+            if (settings.userMusicLink.isNotBlank()) appendLine("User Favorite Music Link: ${settings.userMusicLink}")
+            if (settings.userYouTubeLink.isNotBlank()) appendLine("User YouTube Link: ${settings.userYouTubeLink}")
+            if (settings.userInstagramLink.isNotBlank()) appendLine("User Instagram: ${settings.userInstagramLink}")
+            if (settings.userFacebookLink.isNotBlank()) appendLine("User Facebook: ${settings.userFacebookLink}")
+            if (settings.userTwitterLink.isNotBlank()) appendLine("User X/Twitter: ${settings.userTwitterLink}")
+            if (settings.userTelegramLink.isNotBlank()) appendLine("User Telegram: ${settings.userTelegramLink}")
+            if (settings.userPersonalNotes.isNotBlank()) appendLine("User Personal Notes: ${settings.userPersonalNotes}")
             appendLine("Personality (${settings.personality.label}): ${settings.personality.promptDirective}")
             appendLine("Language (${settings.language.label}): ${settings.language.directive}")
             appendLine("Response Style (${settings.responseStyle.label}): ${settings.responseStyle.directive}")
@@ -51,6 +60,13 @@ class AIBrainManager(
             }
             if (settings.customInstructions.isNotBlank()) {
                 appendLine("User Custom Instructions: ${settings.customInstructions.trim()}")
+            }
+            if (activeSkills.isNotEmpty()) {
+                appendLine()
+                appendLine("ACTIVE USER SKILLS (Follow these custom skills whenever triggered or relevant):")
+                activeSkills.take(12).forEach { skill ->
+                    appendLine("- Skill '${skill.title}' (triggers: ${skill.keywords}): ${skill.content}")
+                }
             }
             appendLine("Honesty Rule: Never claim you executed a phone action unless the system confirms it succeeded.")
             if (memoryContext.isNotBlank()) {
@@ -162,15 +178,89 @@ class AIBrainManager(
         settings: YasminSettings,
         fastOnly: Boolean = false
     ): PlannedAction? {
-        val fastLocal = detectDeterministicAction(prompt)
+        val fastLocal = detectDeterministicAction(prompt, settings)
         if (fastLocal != null) return fastLocal
         if (fastOnly || settings.activeProvider == AiProviderType.OFFLINE) return null
         return geminiManager.planActionIfNeeded(prompt)
     }
 
-    private fun detectDeterministicAction(prompt: String): PlannedAction? {
+    private fun detectDeterministicAction(prompt: String, settings: YasminSettings): PlannedAction? {
         val trimmed = prompt.trim()
         val lower = trimmed.lowercase()
+
+        // 0. Personal Profile Quick Links ("mera youtube kholo", "mera music chalao", "mera instagram kholo")
+        if ((lower.contains("mera") || lower.contains("my ")) && (lower.contains("open") || lower.contains("kholo") || lower.contains("chalao") || lower.contains("play"))) {
+            val savedLink = when {
+                lower.contains("music") || lower.contains("gaana") -> settings.userMusicLink
+                lower.contains("youtube") -> settings.userYouTubeLink
+                lower.contains("instagram") -> settings.userInstagramLink
+                lower.contains("facebook") -> settings.userFacebookLink
+                lower.contains("twitter") || lower.contains(" x ") -> settings.userTwitterLink
+                lower.contains("telegram") -> settings.userTelegramLink
+                else -> ""
+            }
+            if (savedLink.isNotBlank()) {
+                return PlannedAction(
+                    id = UUID.randomUUID().toString(),
+                    actionType = "OPEN_URL",
+                    target = savedLink,
+                    summary = "Open saved link: $savedLink",
+                    requiresConfirmation = false
+                )
+            }
+        }
+
+        // 0b. Answer / End Call, Bluetooth, Location, SMS
+        if (lower.contains("call uthao") || lower.contains("answer call") || lower.contains("phone uthao") || lower.contains("pick up call")) {
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "ANSWER_CALL",
+                target = "Incoming Call",
+                summary = "Answer incoming phone call",
+                requiresConfirmation = false
+            )
+        }
+        if (lower.contains("call kaato") || lower.contains("call kato") || lower.contains("end call") || lower.contains("phone kaato")) {
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "END_CALL",
+                target = "Active Call",
+                summary = "End active phone call",
+                requiresConfirmation = false
+            )
+        }
+        if (lower.contains("bluetooth")) {
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "OPEN_BLUETOOTH",
+                target = "Bluetooth",
+                summary = "Open Bluetooth Settings",
+                requiresConfirmation = false
+            )
+        }
+        if (lower.contains("meri location") || lower.contains("my location") || lower.contains("location batao")) {
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "GET_LOCATION",
+                target = "GPS Location",
+                summary = "Check current GPS location",
+                requiresConfirmation = false
+            )
+        }
+        if (lower.contains("sms") && (lower.contains("bhejo") || lower.contains("send"))) {
+            val smsHindi = Regex("(?i)sms\\s+(?:par|pe|mein)?\\s*([a-zA-Z0-9 +]+?)\\s+ko\\s+(.+?)\\s*(?:bhejo|send)").find(trimmed)
+            val smsEng = Regex("(?i)(?:send\\s+)?sms\\s+to\\s+([a-zA-Z0-9 +]+?)(?:\\s+saying|:)?\\s+(.+)").find(trimmed)
+            val target = smsHindi?.groupValues?.getOrNull(1)?.trim() ?: smsEng?.groupValues?.getOrNull(1)?.trim() ?: ""
+            val body = smsHindi?.groupValues?.getOrNull(2)?.trim() ?: smsEng?.groupValues?.getOrNull(2)?.trim() ?: ""
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "SEND_SMS",
+                target = target,
+                parameter = body,
+                summary = "Send SMS to ${target.ifBlank { "recipient" }}: \"$body\"",
+                requiresConfirmation = true
+            )
+        }
 
         // 1. YouTube song / video playback
         val ytRegex = Regex("(?i)(?:youtube\\s+(?:par|pe|mein|on)?\\s*(.+?)\\s*(?:chalao|play|bajao|lagao|search)|play\\s+(.+?)\\s+on\\s+youtube)")

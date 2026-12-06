@@ -72,6 +72,24 @@ class SettingsManager(private val context: Context) {
         val CONNECT_PHONE_CALLS = booleanPreferencesKey("connect_phone_calls")
         val CONNECT_YOUTUBE = booleanPreferencesKey("connect_youtube")
         val CONNECTED_CUSTOM_PKGS = stringPreferencesKey("connected_custom_pkgs")
+        val USER_GENDER = stringPreferencesKey("user_gender")
+        val USER_MOBILE = stringPreferencesKey("user_mobile")
+        val USER_MUSIC_LINK = stringPreferencesKey("user_music_link")
+        val USER_YOUTUBE_LINK = stringPreferencesKey("user_youtube_link")
+        val USER_INSTAGRAM_LINK = stringPreferencesKey("user_instagram_link")
+        val USER_FACEBOOK_LINK = stringPreferencesKey("user_facebook_link")
+        val USER_TWITTER_LINK = stringPreferencesKey("user_twitter_link")
+        val USER_TELEGRAM_LINK = stringPreferencesKey("user_telegram_link")
+        val USER_PERSONAL_NOTES = stringPreferencesKey("user_personal_notes")
+        val BATTERY_VOICE_ALERTS = booleanPreferencesKey("battery_voice_alerts")
+        val CONNECTOR_GOOGLE = booleanPreferencesKey("connector_google")
+        val CONNECTOR_TELEGRAM = booleanPreferencesKey("connector_telegram")
+        val CONNECTOR_TELEGRAM_CHAT_ID = stringPreferencesKey("connector_telegram_chat_id")
+        val CONNECTOR_GITHUB = booleanPreferencesKey("connector_github")
+        val CONNECTOR_GITHUB_USER = stringPreferencesKey("connector_github_user")
+        val CONNECTOR_WEBHOOK = booleanPreferencesKey("connector_webhook")
+        val CONNECTOR_WEBHOOK_NAME = stringPreferencesKey("connector_webhook_name")
+        val CONNECTOR_WEBHOOK_URL = stringPreferencesKey("connector_webhook_url")
     }
 
     private fun resolveCharacterStyle(raw: String?): HomeCharacterStyle {
@@ -153,7 +171,26 @@ class SettingsManager(private val context: Context) {
         connectSocialApps = prefs[Keys.CONNECT_SOCIAL_APPS] ?: true,
         connectPhoneCalls = prefs[Keys.CONNECT_PHONE_CALLS] ?: true,
         connectYouTube = prefs[Keys.CONNECT_YOUTUBE] ?: true,
-        connectedCustomPackagesCsv = prefs[Keys.CONNECTED_CUSTOM_PKGS] ?: ""
+        connectedCustomPackagesCsv = prefs[Keys.CONNECTED_CUSTOM_PKGS] ?: "",
+        userGender = prefs[Keys.USER_GENDER]?.let { runCatching { UserGender.valueOf(it) }.getOrNull() }
+            ?: UserGender.MALE,
+        userMobileNumber = prefs[Keys.USER_MOBILE] ?: "",
+        userMusicLink = prefs[Keys.USER_MUSIC_LINK] ?: "",
+        userYouTubeLink = prefs[Keys.USER_YOUTUBE_LINK] ?: "",
+        userInstagramLink = prefs[Keys.USER_INSTAGRAM_LINK] ?: "",
+        userFacebookLink = prefs[Keys.USER_FACEBOOK_LINK] ?: "",
+        userTwitterLink = prefs[Keys.USER_TWITTER_LINK] ?: "",
+        userTelegramLink = prefs[Keys.USER_TELEGRAM_LINK] ?: "",
+        userPersonalNotes = prefs[Keys.USER_PERSONAL_NOTES] ?: "",
+        batteryVoiceAlertsEnabled = prefs[Keys.BATTERY_VOICE_ALERTS] ?: true,
+        connectorGoogleEnabled = prefs[Keys.CONNECTOR_GOOGLE] ?: true,
+        connectorTelegramEnabled = prefs[Keys.CONNECTOR_TELEGRAM] ?: false,
+        connectorTelegramChatId = prefs[Keys.CONNECTOR_TELEGRAM_CHAT_ID] ?: "",
+        connectorGitHubEnabled = prefs[Keys.CONNECTOR_GITHUB] ?: false,
+        connectorGitHubUsername = prefs[Keys.CONNECTOR_GITHUB_USER] ?: "",
+        connectorWebhookEnabled = prefs[Keys.CONNECTOR_WEBHOOK] ?: false,
+        connectorWebhookName = prefs[Keys.CONNECTOR_WEBHOOK_NAME]?.takeIf { it.isNotBlank() } ?: "Custom Automation",
+        connectorWebhookUrl = prefs[Keys.CONNECTOR_WEBHOOK_URL] ?: ""
     )
 
     val settingsFlow: Flow<YasminSettings> = context.yasminDataStore.data.map { readSettings(it) }
@@ -216,6 +253,24 @@ class SettingsManager(private val context: Context) {
             prefs[Keys.CONNECT_PHONE_CALLS] = updated.connectPhoneCalls
             prefs[Keys.CONNECT_YOUTUBE] = updated.connectYouTube
             prefs[Keys.CONNECTED_CUSTOM_PKGS] = updated.connectedCustomPackagesCsv
+            prefs[Keys.USER_GENDER] = updated.userGender.name
+            prefs[Keys.USER_MOBILE] = updated.userMobileNumber.trim()
+            prefs[Keys.USER_MUSIC_LINK] = updated.userMusicLink.trim()
+            prefs[Keys.USER_YOUTUBE_LINK] = updated.userYouTubeLink.trim()
+            prefs[Keys.USER_INSTAGRAM_LINK] = updated.userInstagramLink.trim()
+            prefs[Keys.USER_FACEBOOK_LINK] = updated.userFacebookLink.trim()
+            prefs[Keys.USER_TWITTER_LINK] = updated.userTwitterLink.trim()
+            prefs[Keys.USER_TELEGRAM_LINK] = updated.userTelegramLink.trim()
+            prefs[Keys.USER_PERSONAL_NOTES] = updated.userPersonalNotes.trim()
+            prefs[Keys.BATTERY_VOICE_ALERTS] = updated.batteryVoiceAlertsEnabled
+            prefs[Keys.CONNECTOR_GOOGLE] = updated.connectorGoogleEnabled
+            prefs[Keys.CONNECTOR_TELEGRAM] = updated.connectorTelegramEnabled
+            prefs[Keys.CONNECTOR_TELEGRAM_CHAT_ID] = updated.connectorTelegramChatId.trim()
+            prefs[Keys.CONNECTOR_GITHUB] = updated.connectorGitHubEnabled
+            prefs[Keys.CONNECTOR_GITHUB_USER] = updated.connectorGitHubUsername.trim()
+            prefs[Keys.CONNECTOR_WEBHOOK] = updated.connectorWebhookEnabled
+            prefs[Keys.CONNECTOR_WEBHOOK_NAME] = updated.connectorWebhookName.trim().ifEmpty { "Custom Automation" }
+            prefs[Keys.CONNECTOR_WEBHOOK_URL] = updated.connectorWebhookUrl.trim()
         }
     }
 

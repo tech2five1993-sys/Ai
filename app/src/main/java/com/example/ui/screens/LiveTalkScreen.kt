@@ -70,6 +70,9 @@ import com.example.ui.theme.GlowingBorderColor
 import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.NeonRoseError
+import com.example.ui.theme.NeumorphicCanvasBottom
+import com.example.ui.theme.NeumorphicCanvasTop
+import com.example.ui.theme.NeumorphicOnAccentWhite
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
@@ -147,7 +150,7 @@ fun LiveTalkScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1D103B), ObsidianVoid, Color(0xFF07050C))
+                    colors = listOf(NeumorphicCanvasTop, ObsidianVoid, NeumorphicCanvasBottom)
                 )
             )
             .padding(bottom = 114.dp)
@@ -403,13 +406,13 @@ fun LiveTalkScreen(
                         .background(
                             Brush.radialGradient(
                                 colors = if (voiceState.isListening) {
-                                    listOf(TelemetryCyan, Color(0xFF0369A1))
+                                    listOf(TelemetryCyan, ElectricViolet)
                                 } else {
-                                    listOf(ElectricViolet, DeepRoyalContainer)
+                                    listOf(ElectricViolet, Color(0xFF3962D6))
                                 }
                             )
                         )
-                        .border(2.dp, StarlightWhite.copy(alpha = 0.55f), CircleShape)
+                        .border(2.dp, NeumorphicOnAccentWhite.copy(alpha = 0.72f), CircleShape)
                         .clickable { startOrInterruptLive() }
                         .testTag("live_talk_primary_mic"),
                     contentAlignment = Alignment.Center
@@ -417,7 +420,7 @@ fun LiveTalkScreen(
                     Icon(
                         imageVector = if (voiceState.isListening) Icons.Filled.Stop else Icons.Filled.Mic,
                         contentDescription = if (voiceState.isListening) "Stop listening and send" else "Talk now",
-                        tint = StarlightWhite,
+                        tint = NeumorphicOnAccentWhite,
                         modifier = Modifier.size(30.dp)
                     )
                 }

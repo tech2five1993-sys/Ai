@@ -109,7 +109,7 @@ fun VoiceAssistantScreen(
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF210E44), ObsidianVoid, ObsidianVoid)
+                    colors = listOf(Color(0xFFF6F9FF), ObsidianVoid, Color(0xFFE7EEF8))
                 )
             )
     ) {

@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,6 +48,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,19 +61,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.YasminDestination
 import com.example.core.configureAppCheck
 import com.example.ui.components.AnimatedOrbStyleCanvas
+import com.example.ui.components.StartupPermissionsDialog
+import com.example.ui.components.neumorphicSurface
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ForgeScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTalkScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.AmberPending
 import com.example.ui.theme.DeepRoyalContainer
+import com.example.ui.theme.DimIndigoOutline
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.GlowingBorderColor
 import com.example.ui.theme.LiaNovaTheme
@@ -90,7 +100,16 @@ class MainActivity : ComponentActivity() {
         // STEP 1 (REQUIRED): Configure Firebase App Check with launch intent before UI or ViewModels.
         configureAppCheck(this, intent)
 
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         appContainer = YasminAppContainer(applicationContext)
 
         setContent {
@@ -123,9 +142,34 @@ private val RailTabs = listOf(
 fun MainAppStructure(viewModel: YasminViewModel) {
     var currentDestination by rememberSaveable { mutableStateOf(YasminDestination.HOME) }
     var diagnosticsTrigger by rememberSaveable { mutableStateOf(0) }
+    var didShowStartupPermissions by rememberSaveable { mutableStateOf(false) }
+    var showStartupPermissionsDialog by rememberSaveable { mutableStateOf(false) }
+
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val permissionStatus by viewModel.permissionStatus.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshPermissions()
+        if (!didShowStartupPermissions) {
+            didShowStartupPermissions = true
+            if (viewModel.permissionStatus.value.missingRuntimeCount > 0) {
+                showStartupPermissionsDialog = true
+            }
+        }
+    }
 
     fun openDiagnostics() {
         diagnosticsTrigger += 1
@@ -232,6 +276,17 @@ fun MainAppStructure(viewModel: YasminViewModel) {
             }
         }
     }
+
+    if (showStartupPermissionsDialog) {
+        StartupPermissionsDialog(
+            status = permissionStatus,
+            onRefreshPermissions = { viewModel.refreshPermissions() },
+            onOpenAppSettings = { viewModel.openAppDetailsSettings() },
+            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+            onOpenNotificationListenerSettings = { viewModel.openNotificationSettings() },
+            onDismiss = { showStartupPermissionsDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -252,9 +307,10 @@ private fun FloatingCapsuleBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(66.dp)
-                .border(1.dp, GlowingBorderColor.copy(alpha = 0.55f), RoundedCornerShape(999.dp)),
+                .neumorphicSurface(cornerRadius = 999.dp, elevation = 10.dp)
+                .border(1.1.dp, GlowingBorderColor, RoundedCornerShape(999.dp)),
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xEC110D1F)
+            color = AmethystSurface.copy(alpha = 0.94f)
         ) {
             Row(
                 modifier = Modifier
@@ -303,11 +359,12 @@ private fun FloatingCapsuleBottomBar(
             modifier = Modifier
                 .offset(y = (-12).dp)
                 .size(66.dp)
+                .neumorphicSurface(cornerRadius = 999.dp, elevation = 10.dp)
                 .clip(CircleShape)
-                .background(ObsidianVoid)
+                .background(AmethystSurface)
                 .border(
-                    width = if (current == YasminDestination.LIVE_ORB) 2.5.dp else 1.5.dp,
-                    color = if (current == YasminDestination.LIVE_ORB) ElectricViolet else AmberPending.copy(alpha = 0.65f),
+                    width = if (current == YasminDestination.LIVE_ORB) 2.2.dp else 1.4.dp,
+                    color = if (current == YasminDestination.LIVE_ORB) ElectricViolet else DimIndigoOutline,
                     shape = CircleShape
                 )
                 .clickable { onSelect(YasminDestination.LIVE_ORB) }
@@ -333,7 +390,7 @@ private fun CapsuleNavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeTint = if (selected) AmberPending else MistLavender.copy(alpha = 0.72f)
+    val activeTint = if (selected) ElectricViolet else MistLavender.copy(alpha = 0.78f)
     Column(
         modifier = modifier
             .height(52.dp)
@@ -360,7 +417,7 @@ private fun CapsuleNavItem(
                     .width(16.dp)
                     .height(2.5.dp)
                     .clip(CircleShape)
-                    .background(AmberPending)
+                    .background(ElectricViolet)
             )
         }
     }

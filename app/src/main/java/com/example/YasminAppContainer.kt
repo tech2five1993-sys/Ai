@@ -7,6 +7,7 @@ import com.example.ai.GroqManager
 import com.example.ai.OfflineAIManager
 import com.example.automation.AutomationManager
 import com.example.automation.BroadcastRoomManager
+import com.example.automation.ConnectorsManager
 import com.example.avatar.AvatarManager
 import com.example.core.SecurityManager
 import com.example.core.SettingsManager
@@ -36,4 +37,5 @@ class YasminAppContainer(context: Context) {
     val voiceManager: VoiceManager = VoiceManager(appContext, elevenLabsManager, avatarManager)
     val automationManager: AutomationManager = AutomationManager(appContext)
     val broadcastRoomManager: BroadcastRoomManager = BroadcastRoomManager(securityManager)
+    val connectorsManager: ConnectorsManager = ConnectorsManager()
 }

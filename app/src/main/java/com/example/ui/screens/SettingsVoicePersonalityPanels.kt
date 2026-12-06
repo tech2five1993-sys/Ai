@@ -310,7 +310,7 @@ fun VoiceAndLanguageSubPanel(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF432F7A))
+                                .background(DeepRoyalContainer)
                                 .clickable { viewModel.previewElevenLabsVoice(voice) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -393,7 +393,7 @@ fun VoiceAndLanguageSubPanel(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF432F7A))
+                                    .background(DeepRoyalContainer)
                                     .clickable { viewModel.previewSystemVoice(sv) },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -562,7 +562,7 @@ fun VoicePickerModal(
                 .heightIn(max = 640.dp)
                 .border(1.dp, GlowingBorderColor, RoundedCornerShape(28.dp)),
             shape = RoundedCornerShape(28.dp),
-            color = Color(0xFF211847)
+            color = AmethystSurface
         ) {
             Column(modifier = Modifier.padding(22.dp)) {
                 Text(
@@ -609,7 +609,7 @@ fun VoicePickerModal(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF432F7A))
+                                    .background(DeepRoyalContainer)
                                     .clickable {
                                         pendingVoice = preset
                                         onPreview(preset)
@@ -805,7 +805,8 @@ internal fun SettingsActionTile(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(AmethystSurfaceHigh.copy(alpha = 0.6f))
+            .background(AmethystSurfaceHigh.copy(alpha = 0.78f))
+            .border(1.dp, GlowingBorderColor.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp)
             .testTag(testTag),
@@ -815,10 +816,11 @@ internal fun SettingsActionTile(
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(ElectricViolet.copy(alpha = 0.2f)),
+                .background(DeepRoyalContainer)
+                .border(0.8.dp, GlowingBorderColor, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = PlasmaOrchid, modifier = Modifier.size(20.dp))
+            Icon(imageVector = icon, contentDescription = null, tint = ElectricViolet, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -827,13 +829,14 @@ internal fun SettingsActionTile(
         }
         if (badgeText != null) {
             Surface(
-                color = badgeColor.copy(alpha = 0.18f),
+                color = badgeColor.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(999.dp)
             ) {
                 Text(
                     text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
                     color = badgeColor,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }

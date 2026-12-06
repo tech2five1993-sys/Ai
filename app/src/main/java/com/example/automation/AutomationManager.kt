@@ -5,10 +5,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telecom.TelecomManager
+import android.telephony.SmsManager
 import android.view.inputmethod.InputMethodManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -17,13 +21,60 @@ import com.example.core.YasminSettings
 import java.net.URLEncoder
 
 data class SystemPermissionStatus(
-    val micGranted: Boolean,
-    val callPhoneGranted: Boolean,
-    val readContactsGranted: Boolean,
-    val accessibilityEnabled: Boolean,
-    val notificationAccessEnabled: Boolean,
-    val voiceKeyboardEnabled: Boolean
-)
+    val micGranted: Boolean = false,
+    val cameraGranted: Boolean = false,
+    val callPhoneGranted: Boolean = false,
+    val answerCallsGranted: Boolean = false,
+    val readContactsGranted: Boolean = false,
+    val smsGranted: Boolean = false,
+    val locationGranted: Boolean = false,
+    val bluetoothGranted: Boolean = false,
+    val notificationsGranted: Boolean = true,
+    val accessibilityEnabled: Boolean = false,
+    val notificationAccessEnabled: Boolean = false,
+    val voiceKeyboardEnabled: Boolean = false
+) {
+    fun missingRuntimePermissions(): List<String> = buildList {
+        if (!micGranted) add(Manifest.permission.RECORD_AUDIO)
+        if (!cameraGranted) add(Manifest.permission.CAMERA)
+        if (!callPhoneGranted) add(Manifest.permission.CALL_PHONE)
+        if (!answerCallsGranted) {
+            add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
+        }
+        if (!readContactsGranted) add(Manifest.permission.READ_CONTACTS)
+        if (!smsGranted) {
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.READ_SMS)
+        }
+        if (!locationGranted) {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        if (!bluetoothGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+            add(Manifest.permission.BLUETOOTH_SCAN)
+        }
+        if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val missingRuntimeCount: Int
+        get() = listOf(
+            micGranted,
+            cameraGranted,
+            callPhoneGranted,
+            answerCallsGranted,
+            readContactsGranted,
+            smsGranted,
+            locationGranted,
+            bluetoothGranted,
+            notificationsGranted
+        ).count { !it }
+}
 
 data class InstalledAppInfo(
     val packageName: String,
@@ -46,24 +97,31 @@ class AutomationManager(private val context: Context) {
         "maps" to "com.google.android.apps.maps"
     )
 
+    private fun isGranted(perm: String): Boolean =
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+
     fun getPermissionStatus(): SystemPermissionStatus {
-        val mic = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-
-        val callPhone = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CALL_PHONE
-        ) == PackageManager.PERMISSION_GRANTED
-
-        val readContacts = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
+        val mic = isGranted(Manifest.permission.RECORD_AUDIO)
+        val camera = isGranted(Manifest.permission.CAMERA)
+        val callPhone = isGranted(Manifest.permission.CALL_PHONE)
+        val answerCalls = isGranted(Manifest.permission.READ_PHONE_STATE) &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isGranted(Manifest.permission.ANSWER_PHONE_CALLS))
+        val readContacts = isGranted(Manifest.permission.READ_CONTACTS)
+        val sms = isGranted(Manifest.permission.SEND_SMS) && isGranted(Manifest.permission.READ_SMS)
+        val location = isGranted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            isGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val bluetooth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            isGranted(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            true
+        }
+        val notifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            true
+        }
 
         val accessibility = YasminAccessibilityService.isRunning.value
-
         val enabledNotifPackages = NotificationManagerCompat.getEnabledListenerPackages(context)
         val notifEnabled = enabledNotifPackages.contains(context.packageName)
 
@@ -74,8 +132,14 @@ class AutomationManager(private val context: Context) {
 
         return SystemPermissionStatus(
             micGranted = mic,
+            cameraGranted = camera,
             callPhoneGranted = callPhone,
+            answerCallsGranted = answerCalls,
             readContactsGranted = readContacts,
+            smsGranted = sms,
+            locationGranted = location,
+            bluetoothGranted = bluetooth,
+            notificationsGranted = notifications,
             accessibilityEnabled = accessibility,
             notificationAccessEnabled = notifEnabled,
             voiceKeyboardEnabled = keyboardEnabled
@@ -102,13 +166,14 @@ class AutomationManager(private val context: Context) {
     }
 
     /**
-     * Executes confirmed actions across Connected Apps (WhatsApp, Messenger/Instagram/Telegram,
-     * Phone Calls & Contacts, YouTube, Notifications, and All Installed Apps).
+     * Executes confirmed actions across Connected Apps, Phone/Call Answer, SMS, Location, Bluetooth & URLs.
      */
     fun executeConfirmedAction(action: PlannedAction, settings: YasminSettings = YasminSettings()): String {
         return when (action.actionType.uppercase()) {
             "OPEN_APP" -> openAppOrIntent(action.target)
+            "OPEN_URL" -> openWebUrl(action.target.ifBlank { action.parameter })
             "OPEN_SETTINGS" -> launchActivitySafe(Intent(Settings.ACTION_SETTINGS), "Android Settings")
+            "OPEN_BLUETOOTH" -> launchActivitySafe(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth Settings")
             "OPEN_CAMERA" -> launchActivitySafe(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Camera")
             "OPEN_DIALER" -> openDialer(action.target)
             "MAKE_CALL" -> {
@@ -118,6 +183,10 @@ class AutomationManager(private val context: Context) {
                     placePhoneCall(action.target)
                 }
             }
+            "ANSWER_CALL" -> answerIncomingCall()
+            "END_CALL" -> endActiveCall()
+            "SEND_SMS" -> sendSmsMessage(action.target, action.parameter)
+            "GET_LOCATION" -> readLastKnownLocation()
             "SEND_WHATSAPP" -> {
                 if (!settings.connectWhatsApp) {
                     "WhatsApp integration is turned OFF. Enable it in Settings -> Connected Apps."
@@ -170,6 +239,108 @@ class AutomationManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    fun answerIncomingCall(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return "Auto call answer requires Android 8.0 or higher."
+        }
+        if (!isGranted(Manifest.permission.ANSWER_PHONE_CALLS)) {
+            return "Call Answer permission missing — Settings -> Permissions Manager mein allow karein."
+        }
+        return runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                ?: return "Telecom service unavailable."
+            @Suppress("DEPRECATION")
+            tm.acceptRingingCall()
+            "Incoming call picked up!"
+        }.getOrElse { "Could not answer call: ${it.localizedMessage}" }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun endActiveCall(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return "Ending calls via API requires Android 9.0 or higher."
+        }
+        if (!isGranted(Manifest.permission.ANSWER_PHONE_CALLS)) {
+            return "Call Manage permission missing — Settings -> Permissions Manager mein allow karein."
+        }
+        return runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                ?: return "Telecom service unavailable."
+            @Suppress("DEPRECATION")
+            val ended = tm.endCall()
+            if (ended) "Call ended successfully." else "No active call to end."
+        }.getOrElse { "Could not end call: ${it.localizedMessage}" }
+    }
+
+    fun sendSmsMessage(contactOrNumber: String, message: String): String {
+        val text = message.trim()
+        val digitsOnly = contactOrNumber.filter { it.isDigit() || it == '+' }
+        val resolvedNumber = if (digitsOnly.length >= 6) {
+            digitsOnly
+        } else {
+            lookupContactPhoneNumber(contactOrNumber)
+        }
+        if (resolvedNumber.isNullOrBlank()) {
+            return launchActivitySafe(
+                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).putExtra("sms_body", text),
+                "SMS Composer"
+            )
+        }
+        if (isGranted(Manifest.permission.SEND_SMS) && text.isNotBlank()) {
+            return runCatching {
+                val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
+                smsManager?.sendTextMessage(resolvedNumber, null, text, null, null)
+                "SMS sent to $contactOrNumber ($resolvedNumber)."
+            }.getOrElse {
+                launchActivitySafe(
+                    Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$resolvedNumber")).putExtra("sms_body", text),
+                    "SMS Composer ($resolvedNumber)"
+                )
+            }
+        }
+        return launchActivitySafe(
+            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$resolvedNumber")).putExtra("sms_body", text),
+            "SMS Composer ($resolvedNumber)"
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun readLastKnownLocation(): String {
+        if (!isGranted(Manifest.permission.ACCESS_FINE_LOCATION) && !isGranted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            return "Location permission missing — Settings -> Permissions Manager mein allow karein."
+        }
+        return runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return "Location service unavailable."
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            val loc = providers.firstNotNullOfOrNull { p ->
+                runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+            }
+            if (loc != null) {
+                "Location: %.5f, %.5f".format(loc.latitude, loc.longitude)
+            } else {
+                "GPS location abhi available nahi hai — Location ON karein."
+            }
+        }.getOrElse { "Could not read location: ${it.localizedMessage}" }
+    }
+
+    fun openWebUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return "Link empty hai."
+        val normalized = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return launchActivitySafe(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)), normalized)
+    }
+
+    @SuppressLint("MissingPermission")
     fun placePhoneCall(contactOrNumber: String): String {
         val trimmed = contactOrNumber.trim()
         val digitsOnly = trimmed.filter { it.isDigit() || it == '+' }
@@ -180,28 +351,21 @@ class AutomationManager(private val context: Context) {
         }
 
         if (resolvedNumber.isNullOrBlank()) {
-            val hasContacts = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED
+            val hasContacts = isGranted(Manifest.permission.READ_CONTACTS)
             return if (!hasContacts) {
                 openDialer("")
-                "Contacts permission missing — Settings -> Connected Apps mein Phone & Contacts permission allow karein."
+                "Contacts permission missing — Permissions Manager mein allow karein."
             } else {
                 "Contact '$trimmed' phonebook mein nahi mila."
             }
         }
 
-        val hasCallPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CALL_PHONE
-        ) == PackageManager.PERMISSION_GRANTED
-
+        val hasCallPerm = isGranted(Manifest.permission.CALL_PHONE)
         val uri = Uri.parse("tel:$resolvedNumber")
         return if (hasCallPerm) {
             launchActivitySafe(Intent(Intent.ACTION_CALL, uri), "Calling $trimmed ($resolvedNumber)")
         } else {
-            launchActivitySafe(Intent(Intent.ACTION_DIAL, uri), "Dialing $trimmed ($resolvedNumber) — allow Call Phone for auto-call")
+            launchActivitySafe(Intent(Intent.ACTION_DIAL, uri), "Dialing $trimmed ($resolvedNumber)")
         }
     }
 
@@ -229,7 +393,6 @@ class AutomationManager(private val context: Context) {
             }
             launchActivitySafe(intent, "WhatsApp chat with $contactOrNumber")
         } else {
-            // Open WhatsApp share picker with prefilled text if contact number wasn't found
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, text.ifBlank { "Hi $contactOrNumber" })
@@ -256,13 +419,7 @@ class AutomationManager(private val context: Context) {
     }
 
     private fun lookupContactPhoneNumber(nameQuery: String): String? {
-        if (nameQuery.isBlank()) return null
-        val hasContacts = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasContacts) return null
-
+        if (nameQuery.isBlank() || !isGranted(Manifest.permission.READ_CONTACTS)) return null
         return runCatching {
             val projection = arrayOf(
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -277,9 +434,7 @@ class AutomationManager(private val context: Context) {
                 args,
                 null
             )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    cursor.getString(1)?.trim()
-                } else null
+                if (cursor.moveToFirst()) cursor.getString(1)?.trim() else null
             }
         }.getOrNull()
     }
@@ -306,6 +461,7 @@ class AutomationManager(private val context: Context) {
         val key = targetName.trim().lowercase()
         when (key) {
             "settings" -> return launchActivitySafe(Intent(Settings.ACTION_SETTINGS), "Settings")
+            "bluetooth" -> return launchActivitySafe(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth")
             "camera" -> return launchActivitySafe(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Camera")
             "phone", "dialer" -> return launchActivitySafe(Intent(Intent.ACTION_DIAL), "Phone Dialer")
             "messages", "sms" -> return launchActivitySafe(
@@ -322,13 +478,11 @@ class AutomationManager(private val context: Context) {
             )
         }
 
-        // 1. Check well-known packages
         val knownPkg = knownPackages[key]
         if (knownPkg != null) {
             return openAppByPackage(knownPkg, targetName)
         }
 
-        // 2. Match ANY installed launcher app by display label or package name!
         val installed = getInstalledLauncherApps()
         val matched = installed.firstOrNull {
             it.label.equals(targetName.trim(), ignoreCase = true) ||
@@ -360,9 +514,7 @@ class AutomationManager(private val context: Context) {
             all
         }
 
-        if (items.isEmpty()) {
-            return "Abhi koi nayi notification nahi aayi hai."
-        }
+        if (items.isEmpty()) return "Abhi koi nayi notification nahi aayi hai."
         return buildString {
             appendLine("Recent notifications (${items.size}):")
             items.take(6).forEach { n ->
@@ -387,6 +539,14 @@ class AutomationManager(private val context: Context) {
         } catch (e: Exception) {
             "Could not open $label on this device (${e.localizedMessage ?: "No handler app found"})."
         }
+    }
+
+    fun openAppDetailsSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        )
+        launchActivitySafe(intent, "App Permissions Settings")
     }
 
     fun openAccessibilitySettings() {

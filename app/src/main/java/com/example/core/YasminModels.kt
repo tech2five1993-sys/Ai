@@ -92,6 +92,12 @@ enum class VoiceGender(val label: String) {
     MALE("Male")
 }
 
+enum class UserGender(val label: String) {
+    MALE("Male (Ladka)"),
+    FEMALE("Female (Ladki)"),
+    OTHER("Other")
+}
+
 enum class VoicePreset(
     val displayName: String,
     val trait: String,
@@ -287,7 +293,28 @@ data class YasminSettings(
     val connectSocialApps: Boolean = true,
     val connectPhoneCalls: Boolean = true,
     val connectYouTube: Boolean = true,
-    val connectedCustomPackagesCsv: String = ""
+    val connectedCustomPackagesCsv: String = "",
+    // Personal Profile Folder
+    val userGender: UserGender = UserGender.MALE,
+    val userMobileNumber: String = "",
+    val userMusicLink: String = "",
+    val userYouTubeLink: String = "",
+    val userInstagramLink: String = "",
+    val userFacebookLink: String = "",
+    val userTwitterLink: String = "",
+    val userTelegramLink: String = "",
+    val userPersonalNotes: String = "",
+    // Battery & Charging Voice Alerts
+    val batteryVoiceAlertsEnabled: Boolean = true,
+    // Connectors Folder (Google, Telegram, GitHub, Custom Webhook)
+    val connectorGoogleEnabled: Boolean = true,
+    val connectorTelegramEnabled: Boolean = false,
+    val connectorTelegramChatId: String = "",
+    val connectorGitHubEnabled: Boolean = false,
+    val connectorGitHubUsername: String = "",
+    val connectorWebhookEnabled: Boolean = false,
+    val connectorWebhookName: String = "Custom Automation",
+    val connectorWebhookUrl: String = ""
 )
 
 data class BroadcastParticipant(

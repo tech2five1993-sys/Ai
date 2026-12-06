@@ -13,6 +13,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.YasminAppContainer
 import com.example.ai.ScreenTaskExecutor
+import com.example.automation.BatterySnapshot
+import com.example.automation.BatteryVoiceMonitor
+import com.example.automation.ConnectorTestResult
 import com.example.automation.InstalledAppInfo
 import com.example.automation.ScreenShareService
 import com.example.automation.SystemPermissionStatus
@@ -121,7 +124,35 @@ class YasminViewModel(
     val geminiApiKey: StateFlow<String> = container.securityManager.geminiApiKey
     val groqKeys: StateFlow<List<String>> = container.securityManager.groqKeys
     val elevenLabsKey: StateFlow<String> = container.securityManager.elevenLabsKey
+    val telegramBotToken: StateFlow<String> = container.securityManager.telegramBotToken
+    val githubToken: StateFlow<String> = container.securityManager.githubToken
+    val googleConnectorKey: StateFlow<String> = container.securityManager.googleConnectorKey
     val activeGroqKeyIndex: StateFlow<Int> = container.groqManager.activeKeyIndex
+
+    private val batteryVoiceMonitor = BatteryVoiceMonitor(
+        context = container.appContext,
+        isEnabledProvider = { settings.value.batteryVoiceAlertsEnabled },
+        onSpeakAnnouncement = { announcement ->
+            container.voiceManager.speak(announcement, settings.value)
+        }
+    )
+    val batterySnapshot: StateFlow<BatterySnapshot> = batteryVoiceMonitor.snapshot
+
+    val savedSkills: StateFlow<List<MemoryEntity>> = memories
+        .map { list -> list.filter { it.category == MemoryCategory.SKILL.name } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _connectorStatusMessage = MutableStateFlow<String?>(null)
+    val connectorStatusMessage: StateFlow<String?> = _connectorStatusMessage.asStateFlow()
+
+    private val _isConnectorBusy = MutableStateFlow(false)
+    val isConnectorBusy: StateFlow<Boolean> = _isConnectorBusy.asStateFlow()
+
+    private val _skillImportStatus = MutableStateFlow<String?>(null)
+    val skillImportStatus: StateFlow<String?> = _skillImportStatus.asStateFlow()
+
+    private val _isImportingSkill = MutableStateFlow(false)
+    val isImportingSkill: StateFlow<Boolean> = _isImportingSkill.asStateFlow()
 
     private val _isLoadingElevenLabsVoices = MutableStateFlow(false)
     val isLoadingElevenLabsVoices: StateFlow<Boolean> = _isLoadingElevenLabsVoices.asStateFlow()
@@ -174,6 +205,7 @@ class YasminViewModel(
     init {
         container.avatarManager.markWebGlReady(true)
         DiagnosticsLogger.updateHealth { it.copy(avatarWebGlReady = true) }
+        batteryVoiceMonitor.start()
         viewModelScope.launch {
             conversations.collect { list ->
                 if (_activeConversationId.value == null && list.isNotEmpty()) {
@@ -1176,10 +1208,140 @@ class YasminViewModel(
         _chatState.value = _chatState.value.copy(statusBanner = result)
     }
 
+    fun openAppDetailsSettings() = container.automationManager.openAppDetailsSettings()
     fun openAccessibilitySettings() = container.automationManager.openAccessibilitySettings()
     fun openNotificationSettings() = container.automationManager.openNotificationListenerSettings()
     fun openKeyboardSettings() = container.automationManager.openInputMethodSettings()
     fun showKeyboardPicker() = container.automationManager.showInputMethodPicker()
+
+    fun openExternalUrl(url: String) {
+        val result = container.automationManager.openWebUrl(url)
+        _chatState.value = _chatState.value.copy(statusBanner = result)
+    }
+
+    // Battery & Charging Voice Announcements
+    fun announceBatteryNow() {
+        batteryVoiceMonitor.announceCurrentBatteryNow()
+    }
+
+    fun testBatteryAnnouncement(eventKey: String) {
+        batteryVoiceMonitor.testChargingAnnouncement(eventKey)
+    }
+
+    // Skills Manager (Custom & GitHub Import)
+    fun addCustomSkill(title: String, triggerKeywords: String, instructions: String) {
+        if (title.isBlank() || instructions.isBlank()) return
+        viewModelScope.launch {
+            container.memoryManager.addMemory(
+                category = MemoryCategory.SKILL,
+                title = title.trim(),
+                content = instructions.trim(),
+                importance = 5,
+                keywords = triggerKeywords.trim()
+            )
+            _skillImportStatus.value = "Skill '${title.trim()}' saved & active!"
+        }
+    }
+
+    fun importSkillFromGitHub(url: String) {
+        if (url.isBlank() || _isImportingSkill.value) return
+        viewModelScope.launch {
+            _isImportingSkill.value = true
+            _skillImportStatus.value = "GitHub se skill load ho rahi hai..."
+            val res = container.connectorsManager.importSkillFromGitHubUrl(
+                inputUrl = url,
+                githubToken = container.securityManager.githubToken.value
+            )
+            res.onSuccess { draft ->
+                container.memoryManager.addMemory(
+                    category = MemoryCategory.SKILL,
+                    title = draft.title,
+                    content = draft.instructions,
+                    importance = 5,
+                    keywords = draft.triggerKeywords
+                )
+                _skillImportStatus.value = "GitHub Skill '${draft.title}' successfully add ho gayi!"
+            }.onFailure { err ->
+                _skillImportStatus.value = "Import failed: ${err.localizedMessage ?: "URL check karein"}"
+            }
+            _isImportingSkill.value = false
+        }
+    }
+
+    fun runSkillNow(skill: MemoryEntity) {
+        sendPrompt(
+            rawText = "Execute my saved skill '${skill.title}': ${skill.content}",
+            speakAfterReply = true,
+            liveVoiceMode = false
+        )
+    }
+
+    // Connectors Hub (Telegram, GitHub, Google, Custom Webhook)
+    fun saveTelegramBotToken(token: String) {
+        container.securityManager.saveTelegramBotToken(token)
+        _connectorStatusMessage.value = if (token.isBlank()) "Telegram token removed." else "Telegram Bot Token encrypted & saved!"
+    }
+
+    fun saveGitHubToken(token: String) {
+        container.securityManager.saveGitHubToken(token)
+        _connectorStatusMessage.value = if (token.isBlank()) "GitHub token removed." else "GitHub Token encrypted & saved!"
+    }
+
+    fun saveGoogleConnectorKey(key: String) {
+        container.securityManager.saveGoogleConnectorKey(key)
+        _connectorStatusMessage.value = if (key.isBlank()) "Google key removed." else "Google Connector Key encrypted & saved!"
+    }
+
+    fun testTelegramConnector() {
+        viewModelScope.launch {
+            _isConnectorBusy.value = true
+            val res: ConnectorTestResult = container.connectorsManager.testTelegramBot(
+                container.securityManager.telegramBotToken.value
+            )
+            _connectorStatusMessage.value = res.message
+            if (res.success) updateSettings { it.copy(connectorTelegramEnabled = true) }
+            _isConnectorBusy.value = false
+        }
+    }
+
+    fun sendTelegramTestMessage(chatId: String, message: String) {
+        viewModelScope.launch {
+            _isConnectorBusy.value = true
+            val res = container.connectorsManager.sendTelegramMessage(
+                botToken = container.securityManager.telegramBotToken.value,
+                chatId = chatId.ifBlank { settings.value.connectorTelegramChatId },
+                text = message
+            )
+            _connectorStatusMessage.value = res.message
+            _isConnectorBusy.value = false
+        }
+    }
+
+    fun testGitHubConnector() {
+        viewModelScope.launch {
+            _isConnectorBusy.value = true
+            val res = container.connectorsManager.testGitHubConnection(
+                token = container.securityManager.githubToken.value,
+                fallbackUsername = settings.value.connectorGitHubUsername
+            )
+            _connectorStatusMessage.value = res.message
+            if (res.success) updateSettings { it.copy(connectorGitHubEnabled = true) }
+            _isConnectorBusy.value = false
+        }
+    }
+
+    fun triggerCustomWebhook(eventName: String, payloadText: String) {
+        viewModelScope.launch {
+            _isConnectorBusy.value = true
+            val res = container.connectorsManager.triggerCustomWebhook(
+                webhookUrl = settings.value.connectorWebhookUrl,
+                eventName = eventName,
+                payloadText = payloadText
+            )
+            _connectorStatusMessage.value = res.message
+            _isConnectorBusy.value = false
+        }
+    }
 
     fun generateBroadcastRoomCode(): String = container.broadcastRoomManager.generateRoomCode()
     fun joinBroadcastRoom(roomCode: String, serverUrl: String, token: String) {
@@ -1220,6 +1382,7 @@ class YasminViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        batteryVoiceMonitor.stop()
         container.voiceManager.shutdown()
         container.broadcastRoomManager.leaveRoom()
     }

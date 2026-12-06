@@ -34,6 +34,9 @@ class SecurityManager(context: Context) {
         private const val PREF_ELEVENLABS_KEY = "enc_elevenlabs_key"
         private const val PREF_RTC_URL = "enc_rtc_url"
         private const val PREF_RTC_TOKEN = "enc_rtc_token"
+        private const val PREF_TELEGRAM_TOKEN = "enc_telegram_bot_token"
+        private const val PREF_GITHUB_TOKEN = "enc_github_token"
+        private const val PREF_GOOGLE_KEY = "enc_google_connector_key"
         private const val GCM_IV_LENGTH = 12
         private const val GCM_TAG_BITS = 128
     }
@@ -54,6 +57,15 @@ class SecurityManager(context: Context) {
 
     private val _rtcToken = MutableStateFlow("")
     val rtcToken: StateFlow<String> = _rtcToken.asStateFlow()
+
+    private val _telegramBotToken = MutableStateFlow("")
+    val telegramBotToken: StateFlow<String> = _telegramBotToken.asStateFlow()
+
+    private val _githubToken = MutableStateFlow("")
+    val githubToken: StateFlow<String> = _githubToken.asStateFlow()
+
+    private val _googleConnectorKey = MutableStateFlow("")
+    val googleConnectorKey: StateFlow<String> = _googleConnectorKey.asStateFlow()
 
     init {
         refreshCachedSecrets()
@@ -111,6 +123,9 @@ class SecurityManager(context: Context) {
         _elevenLabsKey.value = decrypt(prefs.getString(PREF_ELEVENLABS_KEY, null))
         _rtcServerUrl.value = decrypt(prefs.getString(PREF_RTC_URL, null))
         _rtcToken.value = decrypt(prefs.getString(PREF_RTC_TOKEN, null))
+        _telegramBotToken.value = decrypt(prefs.getString(PREF_TELEGRAM_TOKEN, null))
+        _githubToken.value = decrypt(prefs.getString(PREF_GITHUB_TOKEN, null))
+        _googleConnectorKey.value = decrypt(prefs.getString(PREF_GOOGLE_KEY, null))
     }
 
     fun saveGeminiKey(apiKey: String) {
@@ -215,6 +230,39 @@ class SecurityManager(context: Context) {
         _rtcToken.value = cleanToken
     }
 
+    fun saveTelegramBotToken(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(PREF_TELEGRAM_TOKEN).apply()
+            _telegramBotToken.value = ""
+        } else {
+            prefs.edit().putString(PREF_TELEGRAM_TOKEN, encrypt(trimmed)).apply()
+            _telegramBotToken.value = trimmed
+        }
+    }
+
+    fun saveGitHubToken(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(PREF_GITHUB_TOKEN).apply()
+            _githubToken.value = ""
+        } else {
+            prefs.edit().putString(PREF_GITHUB_TOKEN, encrypt(trimmed)).apply()
+            _githubToken.value = trimmed
+        }
+    }
+
+    fun saveGoogleConnectorKey(key: String) {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(PREF_GOOGLE_KEY).apply()
+            _googleConnectorKey.value = ""
+        } else {
+            prefs.edit().putString(PREF_GOOGLE_KEY, encrypt(trimmed)).apply()
+            _googleConnectorKey.value = trimmed
+        }
+    }
+
     fun clearAllSecrets() {
         prefs.edit().clear().apply()
         _geminiApiKey.value = ""
@@ -222,6 +270,9 @@ class SecurityManager(context: Context) {
         _elevenLabsKey.value = ""
         _rtcServerUrl.value = ""
         _rtcToken.value = ""
+        _telegramBotToken.value = ""
+        _githubToken.value = ""
+        _googleConnectorKey.value = ""
     }
 
     fun isKeystoreReady(): Boolean {

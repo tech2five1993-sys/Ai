@@ -3,55 +3,55 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.core.AppThemeMode
 
-private val LiaNovaMidnightColorScheme = darkColorScheme(
+private val SoftNeumorphicColorScheme = lightColorScheme(
     primary = ElectricViolet,
-    onPrimary = StarlightWhite,
+    onPrimary = NeumorphicOnAccentWhite,
     primaryContainer = DeepRoyalContainer,
     onPrimaryContainer = LuminousLavender,
     secondary = PlasmaOrchid,
-    onSecondary = ObsidianVoid,
-    secondaryContainer = AmethystSurfaceHigh,
+    onSecondary = NeumorphicOnAccentWhite,
+    secondaryContainer = NeumorphicIconBgLavender,
     onSecondaryContainer = LuminousLavender,
     tertiary = TelemetryCyan,
-    onTertiary = ObsidianVoid,
+    onTertiary = NeumorphicOnAccentWhite,
     tertiaryContainer = DeepCyanContainer,
-    onTertiaryContainer = StarlightWhite,
+    onTertiaryContainer = Color(0xFF1E4E8C),
     background = ObsidianVoid,
     onBackground = StarlightWhite,
     surface = MidnightVelvet,
     onSurface = StarlightWhite,
     surfaceVariant = AmethystSurface,
     onSurfaceVariant = MistLavender,
-    surfaceContainerLowest = ObsidianVoid,
-    surfaceContainerLow = MidnightVelvet,
-    surfaceContainer = AmethystSurface,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = AmethystSurface,
+    surfaceContainer = MidnightVelvet,
     surfaceContainerHigh = AmethystSurfaceHigh,
     surfaceContainerHighest = AmethystSurfaceHighest,
     outline = DimIndigoOutline,
-    outlineVariant = GlowingBorderColor,
+    outlineVariant = Color(0xFFE2E9F5),
     error = NeonRoseError,
-    onError = ObsidianVoid,
+    onError = NeumorphicOnAccentWhite,
     errorContainer = DeepRoseContainer,
-    onErrorContainer = StarlightWhite
+    onErrorContainer = Color(0xFF8C1D35)
 )
 
-private val LiaNovaObsidianColorScheme = LiaNovaMidnightColorScheme.copy(
-    background = Color(0xFF030306),
-    surface = Color(0xFF09090F),
-    surfaceVariant = Color(0xFF12121C),
-    primary = Color(0xFF9333EA)
+private val SoftNeumorphicCoolMistScheme = SoftNeumorphicColorScheme.copy(
+    background = Color(0xFFE9EFF8),
+    surface = Color(0xFFF1F5FC),
+    surfaceVariant = Color(0xFFF8FAFE),
+    primary = Color(0xFF4672EB)
 )
 
 private val LiaNovaShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
     extraLarge = RoundedCornerShape(32.dp)
 )
 
@@ -61,8 +61,8 @@ fun LiaNovaTheme(
     content: @Composable () -> Unit
 ) {
     val scheme = when (themeMode) {
-        AppThemeMode.DARK -> LiaNovaObsidianColorScheme
-        AppThemeMode.MIDNIGHT, AppThemeMode.SYSTEM -> LiaNovaMidnightColorScheme
+        AppThemeMode.DARK -> SoftNeumorphicCoolMistScheme
+        AppThemeMode.MIDNIGHT, AppThemeMode.SYSTEM -> SoftNeumorphicColorScheme
     }
     MaterialTheme(
         colorScheme = scheme,

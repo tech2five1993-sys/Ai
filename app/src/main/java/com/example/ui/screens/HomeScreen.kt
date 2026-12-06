@@ -74,13 +74,19 @@ import com.example.core.HomeVisualMode
 import com.example.core.YasminDestination
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.YasminLiveAvatarCanvas
+import com.example.ui.components.neumorphicSurface
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.AmethystSurfaceHigh
 import com.example.ui.theme.DeepRoyalContainer
+import com.example.ui.theme.DimIndigoOutline
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.GlowingBorderColor
 import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
+import com.example.ui.theme.NeumorphicCanvasBottom
+import com.example.ui.theme.NeumorphicCanvasTop
+import com.example.ui.theme.NeumorphicIconBgBlue
+import com.example.ui.theme.NeumorphicOnAccentWhite
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
@@ -166,7 +172,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1A0F33), ObsidianVoid, ObsidianVoid)
+                    colors = listOf(NeumorphicCanvasTop, ObsidianVoid, NeumorphicCanvasBottom)
                 )
             )
             .verticalScroll(rememberScrollState())
@@ -254,7 +260,7 @@ fun HomeScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(Color(0xFF2B1354), MidnightVelvet, ObsidianVoid)
+                                    colors = listOf(DeepRoyalContainer, MidnightVelvet, ObsidianVoid)
                                 )
                             )
                             .clickable { triggerLiveMic() },
@@ -331,7 +337,7 @@ fun HomeScreen(
                         Text(
                             text = shortLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) StarlightWhite else MistLavender,
+                            color = if (selected) NeumorphicOnAccentWhite else MistLavender,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )
                     }
@@ -377,10 +383,10 @@ fun HomeScreen(
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(activeColor, DeepRoyalContainer)
+                                    colors = listOf(activeColor, ElectricViolet)
                                 )
                             )
-                            .border(2.dp, StarlightWhite.copy(alpha = 0.45f), CircleShape)
+                            .border(2.dp, NeumorphicOnAccentWhite.copy(alpha = 0.7f), CircleShape)
                             .clickable { triggerLiveMic() }
                             .testTag("home_live_mic_button"),
                         contentAlignment = Alignment.Center
@@ -392,7 +398,7 @@ fun HomeScreen(
                                 Icons.Filled.Mic
                             },
                             contentDescription = "Live Talk with YASMIN",
-                            tint = StarlightWhite,
+                            tint = NeumorphicOnAccentWhite,
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -535,7 +541,7 @@ fun HomeScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send prompt",
-                    tint = StarlightWhite,
+                    tint = NeumorphicOnAccentWhite,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -612,8 +618,9 @@ private fun HomeFeatureCard(
     Surface(
         modifier = modifier
             .height(114.dp)
+            .neumorphicSurface(cornerRadius = 20.dp, elevation = 7.dp)
             .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, GlowingBorderColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+            .border(1.dp, GlowingBorderColor, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
         color = AmethystSurface,
         shape = RoundedCornerShape(20.dp)
@@ -624,9 +631,10 @@ private fun HomeFeatureCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(accentColor.copy(alpha = 0.18f)),
+                    .background(NeumorphicIconBgBlue)
+                    .border(0.8.dp, DimIndigoOutline.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

@@ -18,8 +18,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -49,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,11 +63,15 @@ import com.example.core.DiagnosticSeverity
 import com.example.core.DiagnosticsLogger
 import com.example.core.YasminDestination
 import com.example.ui.components.AnimatedOrbStyleCanvas
+import com.example.ui.components.StartupPermissionsDialog
 import com.example.ui.components.YasminGlowCard
 import com.example.ui.theme.AmberPending
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.NeonRoseError
+import com.example.ui.theme.NeumorphicCanvasBottom
+import com.example.ui.theme.NeumorphicCanvasTop
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
@@ -73,7 +80,10 @@ import com.example.viewmodel.YasminViewModel
 
 private enum class SettingsRoute(val title: String) {
     HUB("Settings"),
+    PERSONAL_PROFILE("Personal Folder"),
     CONNECTIONS("Connections"),
+    SKILLS("Skills Manager"),
+    CONNECTORS("Connectors & Battery"),
     DIAGNOSTICS("Problem Diagnostics & Logs"),
     VOICE_LANGUAGE("Voice & Audio"),
     VOICE_SECURITY("Voice Security"),
@@ -91,8 +101,9 @@ private enum class SettingsRoute(val title: String) {
 }
 
 /**
- * LIA-style Settings Hub with dedicated sub-screens + Problem Diagnostics & Error Logs.
- * Strictly omits Account Login/Logout, Join Community, YouTube/Facebook, and Setup Videos per user instructions.
+ * Settings Hub styled with Premium Soft Neumorphic surfaces & full Personal Folder,
+ * Skills Manager (GitHub + Custom), Connectors Folder (Google, Telegram, GitHub, Webhooks, Battery Alerts),
+ * and Permissions Manager.
  */
 @Composable
 fun SettingsScreen(
@@ -103,6 +114,8 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val perms by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
+    val skills by viewModel.savedSkills.collectAsStateWithLifecycle()
+    val battery by viewModel.batterySnapshot.collectAsStateWithLifecycle()
     val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
     val savedScreenTasks by viewModel.savedScreenTasks.collectAsStateWithLifecycle()
     val diagnosticLogs by DiagnosticsLogger.entries.collectAsStateWithLifecycle()
@@ -112,6 +125,7 @@ fun SettingsScreen(
 
     var currentRoute by rememberSaveable { mutableStateOf(SettingsRoute.HUB) }
     var showUserNameDialog by remember { mutableStateOf(false) }
+    var showPermissionsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshPermissions()
@@ -135,7 +149,7 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF170D30), ObsidianVoid, ObsidianVoid))
+                Brush.verticalGradient(listOf(NeumorphicCanvasTop, ObsidianVoid, NeumorphicCanvasBottom))
             )
     ) {
         Column(
@@ -169,10 +183,10 @@ fun SettingsScreen(
                             Text(
                                 text = "Gemini 3.8 Live · Personal AI Assistant",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = PlasmaOrchid
+                                color = ElectricViolet
                             )
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME} · Made in India",
+                                text = "v${BuildConfig.VERSION_NAME} · ${battery.statusText}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MistLavender
                             )
@@ -180,11 +194,31 @@ fun SettingsScreen(
                     }
                 }
 
-                // SECTION: YOU
-                SettingsSectionHeader("YOU")
+                // SECTION: YOU & PERSONAL FOLDER
+                SettingsSectionHeader("YOU & PERSONAL")
                 YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
                     SettingsActionTile(
-                        title = "Your name",
+                        title = "Personal Folder",
+                        subtitle = "${settings.userName} · ${settings.userGender.label} · Mobile, Music & Social Links",
+                        icon = Icons.Filled.FolderShared,
+                        badgeText = "Profile",
+                        badgeColor = ElectricViolet,
+                        onClick = { currentRoute = SettingsRoute.PERSONAL_PROFILE },
+                        testTag = "settings_personal_folder"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Permissions Manager",
+                        subtitle = "Camera, Call, Contacts, SMS, Location, Bluetooth & Files",
+                        icon = Icons.Filled.VerifiedUser,
+                        badgeText = if (perms.missingRuntimeCount == 0) "All Allowed" else "${perms.missingRuntimeCount} Pending",
+                        badgeColor = if (perms.missingRuntimeCount == 0) EmeraldOnline else AmberPending,
+                        onClick = { showPermissionsDialog = true },
+                        testTag = "settings_permissions_manager"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Your name (Quick edit)",
                         subtitle = settings.userName,
                         icon = Icons.Filled.Person,
                         onClick = { showUserNameDialog = true },
@@ -211,6 +245,16 @@ fun SettingsScreen(
                         badgeColor = EmeraldOnline,
                         onClick = { currentRoute = SettingsRoute.CONNECTIONS },
                         testTag = "settings_connections"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Skills Manager",
+                        subtitle = "GitHub se skill import karein ya custom skill banayein",
+                        icon = Icons.Filled.AutoAwesome,
+                        badgeText = "${skills.size} Active",
+                        badgeColor = ElectricViolet,
+                        onClick = { currentRoute = SettingsRoute.SKILLS },
+                        testTag = "settings_skills_manager"
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
@@ -250,9 +294,19 @@ fun SettingsScreen(
                     )
                 }
 
-                // SECTION: APP SETTINGS
-                SettingsSectionHeader("APP SETTINGS")
+                // SECTION: APP SETTINGS & CONNECTORS
+                SettingsSectionHeader("CONNECTORS & APP SETTINGS")
                 YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionTile(
+                        title = "Connectors Folder",
+                        subtitle = "Google, Telegram Bot, GitHub, Webhooks & Battery Voice Alerts",
+                        icon = Icons.Filled.Hub,
+                        badgeText = if (settings.batteryVoiceAlertsEnabled) "Alerts ON" else "Hub",
+                        badgeColor = EmeraldOnline,
+                        onClick = { currentRoute = SettingsRoute.CONNECTORS },
+                        testTag = "settings_connectors_folder"
+                    )
+                    Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
                         title = "Connected Apps",
                         subtitle = "WhatsApp, Messenger, Instagram, Calls, YouTube & All Apps",
@@ -275,7 +329,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
                         title = "Look & feel",
-                        subtitle = "${settings.orbStyle.label} orb · ${settings.homeCharacter.label} 3D",
+                        subtitle = "${settings.homeVisualMode.label} · ${settings.homeCharacter.label}",
                         icon = Icons.Filled.Palette,
                         onClick = { currentRoute = SettingsRoute.LOOK_FEEL },
                         testTag = "settings_look_feel"
@@ -347,7 +401,16 @@ fun SettingsScreen(
                 }
 
                 when (currentRoute) {
+                    SettingsRoute.PERSONAL_PROFILE -> PersonalProfileSubPanel(viewModel)
                     SettingsRoute.CONNECTIONS -> ConnectionsSubPanel(viewModel)
+                    SettingsRoute.SKILLS -> SkillsManagerSubPanel(
+                        viewModel = viewModel,
+                        onSkillExecuted = { onNavigateRoot(YasminDestination.CHAT) }
+                    )
+                    SettingsRoute.CONNECTORS -> ConnectorsHubSubPanel(
+                        viewModel = viewModel,
+                        onOpenConnectedApps = { currentRoute = SettingsRoute.CONNECTED_APPS }
+                    )
                     SettingsRoute.DIAGNOSTICS -> DiagnosticsSubPanel(viewModel)
                     SettingsRoute.VOICE_LANGUAGE -> VoiceAndLanguageSubPanel(
                         viewModel = viewModel,
@@ -401,6 +464,17 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (showPermissionsDialog) {
+        StartupPermissionsDialog(
+            status = perms,
+            onRefreshPermissions = { viewModel.refreshPermissions() },
+            onOpenAppSettings = { viewModel.openAppDetailsSettings() },
+            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+            onOpenNotificationListenerSettings = { viewModel.openNotificationSettings() },
+            onDismiss = { showPermissionsDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -408,7 +482,7 @@ private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelMedium,
-        color = TelemetryCyan,
+        color = ElectricViolet,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(start = 6.dp, top = 4.dp)
     )

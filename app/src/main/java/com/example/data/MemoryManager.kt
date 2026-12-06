@@ -68,19 +68,25 @@ class MemoryManager(
         category: MemoryCategory,
         title: String,
         content: String,
-        importance: Int = 3
+        importance: Int = 3,
+        keywords: String = ""
     ): Long {
-        val keywords = extractKeywords("$title $content").joinToString(",")
+        val mergedKeywords = (extractKeywords("$title $content") + keywords.split(",", " ").map { it.trim().lowercase() }.filter { it.isNotEmpty() })
+            .distinct()
+            .joinToString(",")
         return memoryDao.insertMemory(
             MemoryEntity(
                 category = category.name,
                 title = title.trim(),
                 content = content.trim(),
-                keywords = keywords,
+                keywords = mergedKeywords,
                 importance = importance.coerceIn(1, 5)
             )
         )
     }
+
+    suspend fun getMemoriesByCategory(category: MemoryCategory): List<MemoryEntity> =
+        memoryDao.getAllMemoriesOnce().filter { it.category == category.name }
 
     suspend fun updateMemory(memory: MemoryEntity) {
         val keywords = extractKeywords("${memory.title} ${memory.content}").joinToString(",")
