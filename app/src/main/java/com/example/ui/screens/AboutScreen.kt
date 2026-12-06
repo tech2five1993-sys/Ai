@@ -62,22 +62,11 @@ fun AboutScreen(
 
     var showWipeConfirm by remember { mutableStateOf(false) }
 
-    Box(
+    Column(
         modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF140B29), ObsidianVoid, ObsidianVoid))
-            )
+            .fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .align(Alignment.TopCenter)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
             // Identity Hero Card
             YasminGlowCard(modifier = Modifier.fillMaxWidth(), glowAlpha = 0.7f) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,7 +155,6 @@ fun AboutScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-        }
     }
 
     if (showWipeConfirm) {

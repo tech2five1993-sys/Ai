@@ -1,23 +1,20 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,779 +23,534 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.core.AvatarState
-import com.example.data.MessageEntity
-import com.example.ui.components.MarkdownMessageContent
-import com.example.ui.components.YasminGlowCard
-import com.example.ui.components.YasminPlasmaOrb
+import com.example.core.YasminDestination
+import com.example.ui.components.Yasmin3DAvatarView
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.AmethystSurfaceHigh
 import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
-import com.example.ui.theme.EmeraldOnline
+import com.example.ui.theme.GlowingBorderColor
+import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
-import com.example.ui.theme.NeonRoseError
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PlasmaOrchid
+import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.YasminViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: YasminViewModel,
-    onOpenVoiceTab: () -> Unit,
-    modifier: Modifier = Modifier
+    onNavigate: (YasminDestination) -> Unit
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val chatState by viewModel.chatState.collectAsStateWithLifecycle()
-    val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
-    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val chatState by viewModel.chatState.collectAsStateWithLifecycle()
 
-    var inputText by remember { mutableStateOf("") }
-    var showConversationsSheet by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) viewModel.attachImage(uri)
-    }
+    var quickPrompt by rememberSaveable { mutableStateOf("") }
+    var showCreateImageDialog by remember { mutableStateOf(false) }
+    var showWriteDialog by remember { mutableStateOf(false) }
+    var didAutoListen by rememberSaveable { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        viewModel.refreshPermissions()
         if (granted) {
-            onOpenVoiceTab()
-            viewModel.startVoiceCapture(wakeWordOnly = false)
+            viewModel.startVoiceCapture(liveSession = true)
+        }
+    }
+
+    fun triggerLiveMic() {
+        if (voiceState.isListening || voiceState.isSpeaking) {
+            viewModel.stopVoiceCapture()
+            return
+        }
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            viewModel.startVoiceCapture(liveSession = true)
         } else {
-            Toast.makeText(context, "Microphone permission is needed for voice input.", Toast.LENGTH_SHORT).show()
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    LaunchedEffect(messages.size, chatState.streamingReply.length) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size)
+    // Optional Listen-when-app-opens setting
+    LaunchedEffect(settings.listenOnAppOpen) {
+        if (settings.listenOnAppOpen && !didAutoListen) {
+            didAutoListen = true
+            val hasPerm = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                viewModel.startVoiceCapture(liveSession = true)
+            }
         }
     }
 
-    Box(
-        modifier = modifier
+    val pulseTransition = rememberInfiniteTransition(label = "home_mic_pulse")
+    val ringScale by pulseTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = if (voiceState.isListening || voiceState.isSpeaking) 1.12f else 1.03f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (settings.reduceMotion) 3200 else 1100),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ring_scale"
+    )
+
+    Column(
+        modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF140B29), ObsidianVoid, ObsidianVoid)
+                    colors = listOf(Color(0xFF1A0F33), ObsidianVoid, ObsidianVoid)
                 )
             )
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .align(Alignment.TopCenter)
+        // Top Header matching LIA Home
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Futuristic Top Header
-            Row(
+            IconButton(
+                onClick = { onNavigate(YasminDestination.FORGE) },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(AmethystSurface.copy(alpha = 0.8f))
+                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.45f), CircleShape)
+                    .testTag("home_open_forge")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ViewInAr,
+                    contentDescription = "Open 3D Forge",
+                    tint = PlasmaOrchid
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "${settings.assistantName.uppercase()} AI",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = StarlightWhite,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${settings.personality.label} · ${settings.selectedVoice.displayName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PlasmaOrchid
+                )
+            }
+
+            IconButton(
+                onClick = { onNavigate(YasminDestination.SETTINGS) },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(AmethystSurface.copy(alpha = 0.8f))
+                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.45f), CircleShape)
+                    .testTag("home_open_settings")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Settings",
+                    tint = MistLavender
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Live 3D Talking Female Avatar Hero Card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(315.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .border(1.2.dp, GlowingBorderColor.copy(alpha = 0.6f), RoundedCornerShape(28.dp))
+                .background(MidnightVelvet),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Yasmin3DAvatarView(
+                avatarState = avatarSnapshot.state,
+                lipSyncLevel = avatarSnapshot.lipSyncLevel,
+                characterStyle = settings.homeCharacter,
+                compactMode = true,
+                onReadyChanged = { viewModel.markForgeWebGlReady(it) },
+                onAvatarTapped = { triggerLiveMic() },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Bottom gradient scrim so Mic Ring & live captions stay ultra-legible
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .height(124.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, ObsidianVoid.copy(alpha = 0.92f))
+                        )
+                    )
+            )
+
+            // Floating Live Mic Ring + Status + Waveform Equalizer
+            Column(
+                modifier = Modifier.padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    YasminPlasmaOrb(
-                        avatarState = avatarSnapshot.state,
-                        audioLevel = voiceState.audioLevel,
-                        glowIntensity = settings.glowIntensity,
-                        size = 44.dp
+                val activeColor = when {
+                    voiceState.isListening -> TelemetryCyan
+                    voiceState.isSpeaking -> Color(0xFFD946EF)
+                    chatState.isGenerating -> PlasmaOrchid
+                    else -> ElectricViolet
+                }
+
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(86.dp)
+                            .scale(if (settings.reduceMotion) 1f else ringScale)
+                            .clip(CircleShape)
+                            .background(activeColor.copy(alpha = 0.18f))
+                            .border(1.5.dp, activeColor.copy(alpha = 0.65f), CircleShape)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = settings.assistantName,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "${settings.personality.label} · ${settings.language.label} · ${settings.activeProvider.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TelemetryCyan,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { viewModel.summarizeCurrentChatToMemory() },
+                    Box(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("summarize_chat_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Psychology,
-                            contentDescription = "Save chat summary to memory",
-                            tint = PlasmaOrchid
-                        )
-                    }
-                    IconButton(
-                        onClick = { showConversationsSheet = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("chat_history_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Forum,
-                            contentDescription = "Open saved conversations",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.startNewConversation() },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("new_chat_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AddComment,
-                            contentDescription = "Start new conversation",
-                            tint = TelemetryCyan
-                        )
-                    }
-                }
-            }
-
-            // Real Error / Status Banners
-            AnimatedVisibility(visible = chatState.errorBanner != null || chatState.statusBanner != null) {
-                val isError = chatState.errorBanner != null
-                val bannerText = chatState.errorBanner ?: chatState.statusBanner.orEmpty()
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    color = if (isError) NeonRoseError.copy(alpha = 0.16f) else EmeraldOnline.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, if (isError) NeonRoseError.copy(alpha = 0.5f) else EmeraldOnline.copy(alpha = 0.45f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = bannerText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isError) NeonRoseError else EmeraldOnline,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { viewModel.dismissBanner() },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Dismiss notification",
-                                tint = MaterialTheme.colorScheme.onSurface
+                            .size(66.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(activeColor, DeepRoyalContainer)
+                                )
                             )
-                        }
-                    }
-                }
-            }
-
-            // Main Chat Content or Zero-State Hero
-            if (messages.isEmpty() && !chatState.isGenerating) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    YasminPlasmaOrb(
-                        avatarState = AvatarState.IDLE,
-                        audioLevel = 0.15f,
-                        glowIntensity = settings.glowIntensity,
-                        size = 152.dp,
-                        onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Namaste, I am ${settings.assistantName}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Your personal AI operating assistant · Tap the orb to talk or choose a quick action below.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistLavender
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    val suggestions = listOf(
-                        "Aaj ka mera productivity plan banao",
-                        "Open WhatsApp",
-                        "Remember that my favorite color is electric violet",
-                        "Write a Kotlin coroutine example"
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .border(2.dp, StarlightWhite.copy(alpha = 0.45f), CircleShape)
+                            .clickable { triggerLiveMic() }
+                            .testTag("home_live_mic_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        suggestions.forEachIndexed { idx, prompt ->
-                            YasminGlowCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("suggestion_chip_$idx"),
-                                glowAlpha = 0.38f,
-                                onClick = { viewModel.sendPrompt(prompt) }
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = PlasmaOrchid,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = prompt,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        ChatBubbleItem(
-                            message = msg,
-                            assistantName = settings.assistantName,
-                            onCopy = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Yasmin Reply", msg.content))
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                        Icon(
+                            imageVector = if (voiceState.isListening || voiceState.isSpeaking) {
+                                Icons.Filled.Stop
+                            } else {
+                                Icons.Filled.Mic
                             },
-                            onSpeak = { viewModel.speakText(msg.content) },
-                            onRegenerate = if (msg.id == messages.lastOrNull { it.role == "assistant" }?.id) {
-                                { viewModel.regenerateLastReply() }
-                            } else null
+                            contentDescription = "Live Talk with YASMIN",
+                            tint = StarlightWhite,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
-
-                    // Live Streaming Reply
-                    if (chatState.isGenerating) {
-                        item(key = "streaming_bubble") {
-                            YasminGlowCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                glowAlpha = 0.72f
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "${settings.assistantName} is thinking...",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TelemetryCyan
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                if (chatState.streamingReply.isBlank()) {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(4.dp)),
-                                        color = ElectricViolet,
-                                        trackColor = AmethystSurfaceHigh
-                                    )
-                                } else {
-                                    MarkdownMessageContent(text = chatState.streamingReply)
-                                }
-                            }
-                        }
-                    }
-
-                    // Pending Sensitive Action Confirmation Card
-                    chatState.pendingAction?.let { action ->
-                        item(key = "pending_action_${action.id}") {
-                            YasminGlowCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("action_confirmation_card"),
-                                glowAlpha = 0.85f,
-                                containerColor = DeepRoyalContainer.copy(alpha = 0.72f)
-                            ) {
-                                Text(
-                                    text = "CONFIRM DEVICE ACTION",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TelemetryCyan
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = action.summary,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Type: ${action.actionType} · Target: ${action.target.ifBlank { "Device" }}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MistLavender
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = { viewModel.approvePendingAction() },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("confirm_action_button"),
-                                        colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Confirm & Run")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.dismissPendingAction() },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("cancel_action_button"),
-                                        border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.6f))
-                                    ) {
-                                        Text("Cancel")
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
-            }
 
-            // Attached Photo Preview Pill
-            AnimatedVisibility(visible = chatState.attachedImageUri != null) {
+                Spacer(Modifier.height(6.dp))
+
+                val statusLabel = when {
+                    voiceState.isListening -> "Listening..."
+                    chatState.isGenerating -> "Thinking..."
+                    voiceState.isSpeaking -> "Speaking..."
+                    else -> "Tap to talk live with ${settings.assistantName}"
+                }
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = StarlightWhite,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                // Live animated equalizer dots
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AsyncImage(
-                        model = chatState.attachedImageUri,
-                        contentDescription = "Attached image preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, TelemetryCyan, RoundedCornerShape(12.dp))
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Image attached for multimodal Gemini vision",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TelemetryCyan,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { viewModel.attachImage(null) }) {
-                        Icon(Icons.Default.Close, contentDescription = "Remove attached image")
+                    val level = if (voiceState.isListening || voiceState.isSpeaking) {
+                        voiceState.audioLevel.coerceAtLeast(0.25f)
+                    } else 0.12f
+                    val heights = listOf(0.5f, 0.9f, 1.0f, 0.75f, 0.45f)
+                    heights.forEach { factor ->
+                        Box(
+                            modifier = Modifier
+                                .width(5.dp)
+                                .height((6 + level * 14 * factor).dp)
+                                .clip(CircleShape)
+                                .background(activeColor)
+                        )
                     }
                 }
             }
+        }
 
-            // Floating Glowing Composer Bar
+        // Live caption preview if YASMIN is hearing or speaking right on Home
+        val liveCaption = when {
+            voiceState.partialTranscript.isNotBlank() -> "\"${voiceState.partialTranscript}\""
+            chatState.streamingReply.isNotBlank() -> chatState.streamingReply
+            voiceState.isSpeaking && chatState.lastVoiceReply.isNotBlank() -> chatState.lastVoiceReply
+            else -> null
+        }
+        if (liveCaption != null) {
+            Spacer(Modifier.height(10.dp))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                shape = RoundedCornerShape(26.dp),
-                color = AmethystSurface,
-                border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(ElectricViolet.copy(alpha = 0.7f), TelemetryCyan.copy(alpha = 0.5f))
-                    )
-                )
+                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp),
+                color = AmethystSurface.copy(alpha = 0.9f)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("attach_image_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Image,
-                            contentDescription = "Pick photo for multimodal chat",
-                            tint = PlasmaOrchid
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                text = "Ask ${settings.assistantName} anything...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MistLavender
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("chat_prompt_input"),
-                        maxLines = 4,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent
-                        )
-                    )
-
-                    IconButton(
-                        onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("composer_mic_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = "Switch to Voice AI",
-                            tint = TelemetryCyan
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (inputText.isNotBlank() || chatState.attachedImageUri != null) {
-                                val toSend = inputText
-                                inputText = ""
-                                viewModel.sendPrompt(toSend)
-                            }
-                        },
-                        enabled = !chatState.isGenerating && (inputText.isNotBlank() || chatState.attachedImageUri != null),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (!chatState.isGenerating && (inputText.isNotBlank() || chatState.attachedImageUri != null)) {
-                                    ElectricViolet
-                                } else {
-                                    AmethystSurfaceHigh
-                                }
-                            )
-                            .testTag("send_message_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send message",
-                            tint = Color.White
-                        )
-                    }
-                }
+                Text(
+                    text = liveCaption,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = StarlightWhite,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
             }
         }
-    }
 
-    // Saved Conversations Bottom Sheet
-    if (showConversationsSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showConversationsSheet = false },
-            containerColor = AmethystSurface
+        Spacer(Modifier.height(14.dp))
+
+        // Glowing "Ask me anything..." pill bar matching LIA screenshot
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(AmethystSurface)
+                .border(1.2.dp, GlowingBorderColor, RoundedCornerShape(999.dp))
+                .padding(start = 16.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                tint = PlasmaOrchid,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (quickPrompt.isEmpty()) {
                     Text(
-                        text = "Saved Conversations (${conversations.size})",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Button(
-                        onClick = {
-                            viewModel.startNewConversation()
-                            showConversationsSheet = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                    ) {
-                        Text("New Chat")
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                if (conversations.isEmpty()) {
-                    Text(
-                        text = "No saved conversations yet. Start chatting with ${settings.assistantName}!",
+                        text = "Ask me anything, ${settings.userName}...",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MistLavender,
-                        modifier = Modifier.padding(vertical = 24.dp)
+                        color = MistLavender.copy(alpha = 0.8f)
                     )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.height(340.dp)
-                    ) {
-                        items(conversations, key = { it.id }) { conv ->
-                            val isSelected = conv.id == chatState.activeConversationId
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        viewModel.selectConversation(conv.id)
-                                        showConversationsSheet = false
-                                    },
-                                color = if (isSelected) DeepRoyalContainer else AmethystSurfaceHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) ElectricViolet else Color.Transparent
-                                ),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = conv.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${conv.personalitySnapshot} · ${formatTime(conv.updatedAt)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MistLavender
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.deleteConversation(conv.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Default.DeleteOutline,
-                                            contentDescription = "Delete conversation",
-                                            tint = NeonRoseError
-                                        )
-                                    }
-                                }
+                }
+                BasicTextField(
+                    value = quickPrompt,
+                    onValueChange = { quickPrompt = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = StarlightWhite),
+                    cursorBrush = SolidColor(ElectricViolet),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (quickPrompt.isNotBlank()) {
+                                val text = quickPrompt.trim()
+                                quickPrompt = ""
+                                viewModel.sendPrompt(text)
+                                onNavigate(YasminDestination.CHAT)
                             }
                         }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_ask_anything_input")
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(ElectricViolet)
+                    .clickable {
+                        if (quickPrompt.isNotBlank()) {
+                            val text = quickPrompt.trim()
+                            quickPrompt = ""
+                            viewModel.sendPrompt(text)
+                            onNavigate(YasminDestination.CHAT)
+                        } else {
+                            onNavigate(YasminDestination.CHAT)
+                        }
                     }
-                }
-                Spacer(modifier = Modifier.height(20.dp))
+                    .testTag("home_send_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send prompt",
+                    tint = StarlightWhite,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
+
+        Spacer(Modifier.height(14.dp))
+
+        // 3 Feature Action Cards: Chat, Create Image, Write
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeFeatureCard(
+                title = "Chat",
+                subtitle = "Ask, think, create",
+                icon = Icons.AutoMirrored.Filled.Chat,
+                accentColor = ElectricViolet,
+                modifier = Modifier.weight(1f).testTag("home_card_chat"),
+                onClick = { onNavigate(YasminDestination.CHAT) }
+            )
+            HomeFeatureCard(
+                title = "Create Image",
+                subtitle = "Photos into sketches",
+                icon = Icons.Filled.Image,
+                accentColor = TelemetryCyan,
+                modifier = Modifier.weight(1f).testTag("home_card_create_image"),
+                onClick = { showCreateImageDialog = true }
+            )
+            HomeFeatureCard(
+                title = "Write",
+                subtitle = "Notes, code, content",
+                icon = Icons.Filled.Edit,
+                accentColor = PlasmaOrchid,
+                modifier = Modifier.weight(1f).testTag("home_card_write"),
+                onClick = { showWriteDialog = true }
+            )
+        }
+
+        Spacer(Modifier.height(92.dp))
+    }
+
+    if (showCreateImageDialog) {
+        CreateImageStudioDialog(
+            viewModel = viewModel,
+            onDismiss = { showCreateImageDialog = false },
+            onAskAiWithPhoto = { uri, prompt ->
+                viewModel.attachImage(uri)
+                viewModel.sendPrompt(prompt)
+                onNavigate(YasminDestination.CHAT)
+            }
+        )
+    }
+
+    if (showWriteDialog) {
+        WriteStudioDialog(
+            onDismiss = { showWriteDialog = false },
+            onSubmitPrompt = { generatedPrompt ->
+                viewModel.sendPrompt(generatedPrompt)
+                onNavigate(YasminDestination.CHAT)
+            }
+        )
     }
 }
 
 @Composable
-private fun ChatBubbleItem(
-    message: MessageEntity,
-    assistantName: String,
-    onCopy: () -> Unit,
-    onSpeak: () -> Unit,
-    onRegenerate: (() -> Unit)?
+private fun HomeFeatureCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
-    val isUser = message.role == "user"
-    val isAction = message.role == "action"
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+    Surface(
+        modifier = modifier
+            .height(114.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, GlowingBorderColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+        color = AmethystSurface,
+        shape = RoundedCornerShape(20.dp)
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 560.dp),
-            shape = RoundedCornerShape(
-                topStart = 20.dp,
-                topEnd = 20.dp,
-                bottomStart = if (isUser) 20.dp else 6.dp,
-                bottomEnd = if (isUser) 6.dp else 20.dp
-            ),
-            color = when {
-                isUser -> DeepRoyalContainer
-                isAction -> Color(0xFF0E293A)
-                else -> AmethystSurface
-            },
-            border = BorderStroke(
-                1.dp,
-                when {
-                    isUser -> ElectricViolet.copy(alpha = 0.65f)
-                    isAction -> TelemetryCyan.copy(alpha = 0.55f)
-                    else -> ElectricViolet.copy(alpha = 0.32f)
-                }
-            )
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when {
-                            isUser -> "You"
-                            isAction -> "Automation Log"
-                            else -> assistantName
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isUser) PlasmaOrchid else TelemetryCyan
-                    )
-                    Text(
-                        text = formatTime(message.timestamp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MistLavender
-                    )
-                }
-
-                if (!message.imageUri.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    AsyncImage(
-                        model = message.imageUri,
-                        contentDescription = "User uploaded image",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                MarkdownMessageContent(text = message.content)
-
-                if (!isUser) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (message.providerUsed.isNotBlank()) {
-                            Text(
-                                text = message.providerUsed,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MistLavender,
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                        }
-                        IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copy reply",
-                                tint = MistLavender,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(36.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.VolumeUp,
-                                contentDescription = "Speak reply aloud",
-                                tint = TelemetryCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        if (onRegenerate != null) {
-                            IconButton(onClick = onRegenerate, modifier = Modifier.size(36.dp)) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Regenerate reply",
-                                    tint = PlasmaOrchid,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = StarlightWhite,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MistLavender,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
-}
-
-private fun formatTime(millis: Long): String {
-    return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(millis))
 }

@@ -6,55 +6,73 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.YasminDestination
 import com.example.core.configureAppCheck
-import com.example.ui.screens.AboutScreen
+import com.example.ui.components.AnimatedOrbStyleCanvas
+import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ForgeScreen
+import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LiveTalkScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.VoiceAssistantScreen
+import com.example.ui.theme.AmberPending
 import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.GlowingBorderColor
 import com.example.ui.theme.LiaNovaTheme
 import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
@@ -76,35 +94,38 @@ class MainActivity : ComponentActivity() {
         appContainer = YasminAppContainer(applicationContext)
 
         setContent {
-            LiaNovaTheme {
-                val yasminViewModel: YasminViewModel = viewModel(
-                    factory = YasminViewModel.Factory(appContainer)
-                )
+            val yasminViewModel: YasminViewModel = viewModel(
+                factory = YasminViewModel.Factory(appContainer)
+            )
+            val currentSettings by yasminViewModel.settings.collectAsStateWithLifecycle()
+            LiaNovaTheme(themeMode = currentSettings.themeMode) {
                 MainAppStructure(viewModel = yasminViewModel)
             }
         }
     }
 }
 
-private data class NavTabSpec(
+private data class RailTabSpec(
     val destination: YasminDestination,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 )
 
-private val YasminNavTabs = listOf(
-    NavTabSpec(YasminDestination.HOME, Icons.Filled.Home, Icons.Outlined.Home),
-    NavTabSpec(YasminDestination.FORGE, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-    NavTabSpec(YasminDestination.VOICE, Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq),
-    NavTabSpec(YasminDestination.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings),
-    NavTabSpec(YasminDestination.ABOUT, Icons.Filled.Info, Icons.Outlined.Info)
+private val RailTabs = listOf(
+    RailTabSpec(YasminDestination.HOME, Icons.Filled.Home, Icons.Outlined.Home),
+    RailTabSpec(YasminDestination.CHAT, Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
+    RailTabSpec(YasminDestination.LIVE_ORB, Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq),
+    RailTabSpec(YasminDestination.HISTORY, Icons.Filled.History, Icons.Outlined.History),
+    RailTabSpec(YasminDestination.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
 @Composable
 fun MainAppStructure(viewModel: YasminViewModel) {
     var currentDestination by rememberSaveable { mutableStateOf(YasminDestination.HOME) }
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
 
-    // Return to Home on system Back from secondary tabs
     BackHandler(enabled = currentDestination != YasminDestination.HOME) {
         currentDestination = YasminDestination.HOME
     }
@@ -130,7 +151,7 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                         containerColor = MidnightVelvet,
                         modifier = Modifier.fillMaxHeight()
                     ) {
-                        YasminNavTabs.forEach { tab ->
+                        RailTabs.forEach { tab ->
                             val selected = currentDestination == tab.destination
                             NavigationRailItem(
                                 selected = selected,
@@ -171,41 +192,7 @@ fun MainAppStructure(viewModel: YasminViewModel) {
         } else {
             Scaffold(
                 containerColor = ObsidianVoid,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                bottomBar = {
-                    NavigationBar(
-                        containerColor = MidnightVelvet,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        YasminNavTabs.forEach { tab ->
-                            val selected = currentDestination == tab.destination
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentDestination = tab.destination },
-                                modifier = Modifier.testTag("nav_tab_${tab.destination.route}"),
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.destination.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.destination.label,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = StarlightWhite,
-                                    selectedTextColor = ElectricViolet,
-                                    indicatorColor = DeepRoyalContainer,
-                                    unselectedIconColor = MistLavender,
-                                    unselectedTextColor = MistLavender
-                                )
-                            )
-                        }
-                    }
-                }
+                contentWindowInsets = WindowInsets.safeDrawing
             ) { innerPadding ->
                 Box(
                     modifier = Modifier
@@ -217,8 +204,154 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                         viewModel = viewModel,
                         onNavigate = { currentDestination = it }
                     )
+
+                    // Floating Translucent Capsule Bottom Navigation matching LIA screenshots
+                    FloatingCapsuleBottomBar(
+                        current = currentDestination,
+                        orbStyle = settings.orbStyle,
+                        avatarState = avatarSnapshot.state,
+                        audioLevel = voiceState.audioLevel,
+                        reduceMotion = settings.reduceMotion,
+                        onSelect = { currentDestination = it },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FloatingCapsuleBottomBar(
+    current: YasminDestination,
+    orbStyle: com.example.core.OrbStyle,
+    avatarState: com.example.core.AvatarState,
+    audioLevel: Float,
+    reduceMotion: Boolean,
+    onSelect: (YasminDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(66.dp)
+                .border(1.dp, GlowingBorderColor.copy(alpha = 0.55f), RoundedCornerShape(999.dp)),
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xEC110D1F)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                CapsuleNavItem(
+                    label = "Home",
+                    icon = if (current == YasminDestination.HOME) Icons.Filled.Home else Icons.Outlined.Home,
+                    selected = current == YasminDestination.HOME,
+                    onClick = { onSelect(YasminDestination.HOME) },
+                    modifier = Modifier.weight(1f).testTag("nav_tab_home")
+                )
+                CapsuleNavItem(
+                    label = "Chat",
+                    icon = if (current == YasminDestination.CHAT) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat,
+                    selected = current == YasminDestination.CHAT,
+                    onClick = { onSelect(YasminDestination.CHAT) },
+                    modifier = Modifier.weight(1f).testTag("nav_tab_chat")
+                )
+
+                // Spacer slot for center elevated animated Orb
+                Spacer(modifier = Modifier.width(68.dp))
+
+                CapsuleNavItem(
+                    label = "History",
+                    icon = if (current == YasminDestination.HISTORY) Icons.Filled.History else Icons.Outlined.History,
+                    selected = current == YasminDestination.HISTORY,
+                    onClick = { onSelect(YasminDestination.HISTORY) },
+                    modifier = Modifier.weight(1f).testTag("nav_tab_history")
+                )
+                CapsuleNavItem(
+                    label = "Settings",
+                    icon = if (current == YasminDestination.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
+                    selected = current == YasminDestination.SETTINGS,
+                    onClick = { onSelect(YasminDestination.SETTINGS) },
+                    modifier = Modifier.weight(1f).testTag("nav_tab_settings")
+                )
+            }
+        }
+
+        // Center Raised Live Animated Orb Button
+        Box(
+            modifier = Modifier
+                .offset(y = (-12).dp)
+                .size(66.dp)
+                .clip(CircleShape)
+                .background(ObsidianVoid)
+                .border(
+                    width = if (current == YasminDestination.LIVE_ORB) 2.5.dp else 1.5.dp,
+                    color = if (current == YasminDestination.LIVE_ORB) ElectricViolet else AmberPending.copy(alpha = 0.65f),
+                    shape = CircleShape
+                )
+                .clickable { onSelect(YasminDestination.LIVE_ORB) }
+                .testTag("nav_tab_live_orb"),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedOrbStyleCanvas(
+                style = orbStyle,
+                state = avatarState,
+                audioLevel = audioLevel,
+                reduceMotion = reduceMotion,
+                size = 62.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun CapsuleNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeTint = if (selected) AmberPending else MistLavender.copy(alpha = 0.72f)
+    Column(
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = activeTint,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = activeTint
+        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .width(16.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(AmberPending)
+            )
         }
     }
 }
@@ -232,11 +365,27 @@ private fun DestinationHost(
     when (destination) {
         YasminDestination.HOME -> HomeScreen(
             viewModel = viewModel,
-            onOpenVoiceTab = { onNavigate(YasminDestination.VOICE) }
+            onNavigate = onNavigate
         )
-        YasminDestination.FORGE -> ForgeScreen(viewModel = viewModel)
-        YasminDestination.VOICE -> VoiceAssistantScreen(viewModel = viewModel)
-        YasminDestination.SETTINGS -> SettingsScreen(viewModel = viewModel)
-        YasminDestination.ABOUT -> AboutScreen(viewModel = viewModel)
+        YasminDestination.CHAT -> ChatScreen(
+            viewModel = viewModel,
+            onOpenLiveTalk = { onNavigate(YasminDestination.LIVE_ORB) }
+        )
+        YasminDestination.LIVE_ORB -> LiveTalkScreen(
+            viewModel = viewModel,
+            onClose = { onNavigate(YasminDestination.HOME) }
+        )
+        YasminDestination.HISTORY -> HistoryScreen(
+            viewModel = viewModel,
+            onOpenChat = { onNavigate(YasminDestination.CHAT) }
+        )
+        YasminDestination.SETTINGS -> SettingsScreen(
+            viewModel = viewModel,
+            onNavigateRoot = onNavigate
+        )
+        YasminDestination.FORGE -> ForgeScreen(
+            viewModel = viewModel,
+            onBack = { onNavigate(YasminDestination.HOME) }
+        )
     }
 }

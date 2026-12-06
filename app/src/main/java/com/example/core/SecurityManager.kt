@@ -17,11 +17,10 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Hardware-backed Android Keystore (AES-256-GCM) vault for storing user-configured
- * third-party API keys (Groq multi-keys, ElevenLabs key, RTC token) locally.
+ * API keys (optional personal Gemini key, Groq multi-keys, ElevenLabs key, RTC token) locally.
  *
- * Security note: Client-side encryption protects stored keys at rest, but any key
- * transmitted from a mobile client can still be inspected on rooted devices.
- * For public production deployments, route third-party calls through a backend proxy.
+ * Security note: Keys are encrypted at rest with Android Keystore AES-256-GCM and never logged
+ * in plaintext. Firebase AI Logic remains active even when no custom Gemini key is entered.
  */
 class SecurityManager(context: Context) {
 
@@ -30,6 +29,7 @@ class SecurityManager(context: Context) {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "yasmin_ai_master_aes_gcm_key"
         private const val PREFS_NAME = "yasmin_encrypted_vault"
+        private const val PREF_GEMINI_KEY = "enc_gemini_key"
         private const val PREF_GROQ_KEYS = "enc_groq_keys"
         private const val PREF_ELEVENLABS_KEY = "enc_elevenlabs_key"
         private const val PREF_RTC_URL = "enc_rtc_url"
@@ -39,6 +39,9 @@ class SecurityManager(context: Context) {
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _geminiApiKey = MutableStateFlow("")
+    val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
 
     private val _groqKeys = MutableStateFlow<List<String>>(emptyList())
     val groqKeys: StateFlow<List<String>> = _groqKeys.asStateFlow()
@@ -103,10 +106,27 @@ class SecurityManager(context: Context) {
     }
 
     private fun refreshCachedSecrets() {
+        _geminiApiKey.value = decrypt(prefs.getString(PREF_GEMINI_KEY, null))
         _groqKeys.value = readGroqKeysInternal()
         _elevenLabsKey.value = decrypt(prefs.getString(PREF_ELEVENLABS_KEY, null))
         _rtcServerUrl.value = decrypt(prefs.getString(PREF_RTC_URL, null))
         _rtcToken.value = decrypt(prefs.getString(PREF_RTC_TOKEN, null))
+    }
+
+    fun saveGeminiKey(apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(PREF_GEMINI_KEY).apply()
+            _geminiApiKey.value = ""
+        } else {
+            prefs.edit().putString(PREF_GEMINI_KEY, encrypt(trimmed)).apply()
+            _geminiApiKey.value = trimmed
+        }
+    }
+
+    fun deleteGeminiKey() {
+        prefs.edit().remove(PREF_GEMINI_KEY).apply()
+        _geminiApiKey.value = ""
     }
 
     private fun readGroqKeysInternal(): List<String> {
@@ -128,6 +148,16 @@ class SecurityManager(context: Context) {
         keys.forEach { arr.put(it) }
         prefs.edit().putString(PREF_GROQ_KEYS, encrypt(arr.toString())).apply()
         _groqKeys.value = keys
+    }
+
+    fun saveGroqKeysCommaSeparated(raw: String): Int {
+        val parsed = raw
+            .split(',', '\n', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        persistGroqKeys(parsed)
+        return parsed.size
     }
 
     fun addGroqKey(apiKey: String): Boolean {
@@ -187,6 +217,7 @@ class SecurityManager(context: Context) {
 
     fun clearAllSecrets() {
         prefs.edit().clear().apply()
+        _geminiApiKey.value = ""
         _groqKeys.value = emptyList()
         _elevenLabsKey.value = ""
         _rtcServerUrl.value = ""

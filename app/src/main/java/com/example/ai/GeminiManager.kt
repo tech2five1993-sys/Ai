@@ -1,10 +1,12 @@
 package com.example.ai
 
 import android.graphics.Bitmap
+import android.util.Base64
 import android.util.Log
 import com.example.core.PlannedAction
 import com.example.core.ProviderConnectionStatus
 import com.example.core.ProviderHealth
+import com.example.core.SecurityManager
 import com.example.data.MessageEntity
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -19,19 +21,31 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
-class GeminiManager {
+class GeminiManager(
+    private val securityManager: SecurityManager
+) {
 
     companion object {
         private const val TAG = "GeminiManager"
         const val MODEL_PRIMARY = "gemini-4-hydrogen"
         const val MODEL_FAST_LITE = "gemini-3.5-flash-lite"
+        private const val REST_FAST_MODEL = "gemini-2.5-flash"
         private const val PRIMARY_TIMEOUT_MS = 25_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
 
@@ -43,6 +57,12 @@ class GeminiManager {
             "deadline exceeded"
         )
     }
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
 
     private fun buildModel(
         modelName: String,
@@ -88,7 +108,7 @@ class GeminiManager {
                     values = listOf("NONE", "OPEN_APP", "OPEN_SETTINGS", "OPEN_CAMERA", "OPEN_DIALER", "READ_NOTIFICATIONS", "READ_SCREEN", "NAVIGATE_BACK", "SCROLL_DOWN"),
                     description = "The Android action type to execute."
                 ),
-                "target" to Schema.string(description = "Target app name (e.g. WhatsApp, YouTube, Instagram, Gmail, Chrome, Google Maps, Messages, Gallery, File Manager) or phone number if OPEN_DIALER."),
+                "target" to Schema.string(description = "Target app name (e.g. WhatsApp, Instagram, Gmail, Chrome, Google Maps, Messages, Gallery, File Manager) or phone number if OPEN_DIALER."),
                 "summary" to Schema.string(description = "Short human-readable summary of the planned action for user confirmation.")
             )
         )
@@ -126,24 +146,54 @@ class GeminiManager {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, MODEL_FAST_LITE) }
     }
 
+    /**
+     * Streams a Gemini reply.
+     * - If the user explicitly saved a personal Gemini API key in Connections, streams directly via
+     *   Gemini REST SSE with automatic fallback to keyless Firebase AI Logic on failure.
+     * - Otherwise uses keyless Firebase AI Logic directly.
+     * - When [lowLatencyVoice] is true, uses fastest minimal-thinking path for instant live talk.
+     */
     suspend fun streamChatReply(
         preferredModel: String,
         systemInstruction: String,
         historyMessages: List<MessageEntity>,
         userPrompt: String,
         attachedImage: Bitmap? = null,
+        lowLatencyVoice: Boolean = false,
+        onDelta: ((deltaText: String) -> Unit)? = null,
         onChunk: (accumulatedText: String) -> Unit
     ): Pair<String, String> {
-        val useLiteDirectly = preferredModel == MODEL_FAST_LITE
-        val primary = if (useLiteDirectly) {
-            buildModel(MODEL_FAST_LITE, ThinkingLevel.MINIMAL, systemInstruction)
-        } else {
-            buildModel(MODEL_PRIMARY, ThinkingLevel.LOW, systemInstruction)
+        val customKey = securityManager.geminiApiKey.value.trim()
+        if (customKey.isNotEmpty()) {
+            try {
+                return streamViaCustomGeminiKey(
+                    apiKey = customKey,
+                    systemInstruction = systemInstruction,
+                    historyMessages = historyMessages,
+                    userPrompt = userPrompt,
+                    attachedImage = attachedImage,
+                    lowLatencyVoice = lowLatencyVoice,
+                    onDelta = onDelta,
+                    onChunk = onChunk
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Custom Gemini API key stream failed; falling back to Firebase AI Logic", e)
+            }
         }
-        val fallback = buildModel(MODEL_FAST_LITE, ThinkingLevel.MINIMAL, systemInstruction)
+
+        val useLiteDirectly = lowLatencyVoice || preferredModel == MODEL_FAST_LITE
+        val maxTokens = if (lowLatencyVoice) 360 else null
+        val primary = if (useLiteDirectly) {
+            buildModel(MODEL_FAST_LITE, ThinkingLevel.MINIMAL, systemInstruction, maxOutputTokens = maxTokens)
+        } else {
+            buildModel(MODEL_PRIMARY, ThinkingLevel.LOW, systemInstruction, maxOutputTokens = maxTokens)
+        }
+        val fallback = buildModel(MODEL_FAST_LITE, ThinkingLevel.MINIMAL, systemInstruction, maxOutputTokens = maxTokens)
 
         val history: List<Content> = historyMessages
-            .takeLast(14)
+            .takeLast(if (lowLatencyVoice) 8 else 14)
             .filter { it.role == "user" || it.role == "assistant" }
             .map { msg ->
                 val role = if (msg.role == "user") "user" else "model"
@@ -165,10 +215,11 @@ class GeminiManager {
                     val delta = chunk.text
                     if (!delta.isNullOrEmpty()) {
                         sb.append(delta)
+                        onDelta?.invoke(delta)
                         onChunk(sb.toString())
                     }
                 }
-                sb.toString() to "Gemini ($MODEL_FAST_LITE)"
+                sb.toString() to "Gemini Live ($MODEL_FAST_LITE)"
             }
         } else {
             runWithFailover(primary, fallback) { model, usedModelId ->
@@ -178,6 +229,7 @@ class GeminiManager {
                     val delta = chunk.text
                     if (!delta.isNullOrEmpty()) {
                         sb.append(delta)
+                        onDelta?.invoke(delta)
                         onChunk(sb.toString())
                     }
                 }
@@ -189,6 +241,103 @@ class GeminiManager {
             throw IllegalStateException("Gemini returned an empty response.")
         }
         return result
+    }
+
+    private suspend fun streamViaCustomGeminiKey(
+        apiKey: String,
+        systemInstruction: String,
+        historyMessages: List<MessageEntity>,
+        userPrompt: String,
+        attachedImage: Bitmap?,
+        lowLatencyVoice: Boolean,
+        onDelta: ((String) -> Unit)?,
+        onChunk: (String) -> Unit
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
+        val contentsArray = JSONArray()
+        historyMessages
+            .takeLast(if (lowLatencyVoice) 8 else 14)
+            .filter { it.role == "user" || it.role == "assistant" }
+            .forEach { msg ->
+                val role = if (msg.role == "user") "user" else "model"
+                val parts = JSONArray().put(JSONObject().put("text", msg.content))
+                contentsArray.put(JSONObject().put("role", role).put("parts", parts))
+            }
+
+        val userParts = JSONArray()
+        if (attachedImage != null) {
+            val out = ByteArrayOutputStream()
+            attachedImage.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            userParts.put(
+                JSONObject().put(
+                    "inlineData",
+                    JSONObject().put("mimeType", "image/jpeg").put("data", b64)
+                )
+            )
+        }
+        userParts.put(JSONObject().put("text", userPrompt))
+        contentsArray.put(JSONObject().put("role", "user").put("parts", userParts))
+
+        val payload = JSONObject().apply {
+            if (systemInstruction.isNotBlank()) {
+                put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                )
+            }
+            put("contents", contentsArray)
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", if (lowLatencyVoice) 0.75 else 0.7)
+                    if (lowLatencyVoice) put("maxOutputTokens", 360)
+                }
+            )
+        }
+
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$REST_FAST_MODEL:streamGenerateContent?alt=sse"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        val sb = StringBuilder()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Gemini API HTTP ${response.code}")
+            }
+            val reader = response.body?.charStream()?.buffered()
+                ?: throw IllegalStateException("Empty Gemini stream body")
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                currentCoroutineContext().ensureActive()
+                val trimmed = line?.trim().orEmpty()
+                if (!trimmed.startsWith("data:")) continue
+                val data = trimmed.removePrefix("data:").trim()
+                if (data.isEmpty() || data == "[DONE]") continue
+                val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                val candidates = obj.optJSONArray("candidates") ?: continue
+                if (candidates.length() == 0) continue
+                val parts = candidates.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts") ?: continue
+                for (i in 0 until parts.length()) {
+                    val delta = parts.optJSONObject(i)?.optString("text").orEmpty()
+                    if (delta.isNotEmpty()) {
+                        sb.append(delta)
+                        onDelta?.invoke(delta)
+                        onChunk(sb.toString())
+                    }
+                }
+            }
+        }
+
+        if (sb.isBlank()) {
+            throw IllegalStateException("Custom Gemini key returned empty reply.")
+        }
+        sb.toString() to "Gemini API ($REST_FAST_MODEL)"
     }
 
     suspend fun planActionIfNeeded(userPrompt: String): PlannedAction? {
@@ -205,7 +354,7 @@ class GeminiManager {
             maxOutputTokens = 1024
         )
         return try {
-            val jsonText = withTimeout(12_000L) {
+            val jsonText = withTimeout(10_000L) {
                 val sb = StringBuilder()
                 primary.generateContentStream(plannerPrompt).collect { chunk ->
                     sb.append(chunk.text.orEmpty())
@@ -252,6 +401,68 @@ class GeminiManager {
     }
 
     suspend fun testConnection(): ProviderHealth {
+        val customKey = securityManager.geminiApiKey.value.trim()
+        if (customKey.isNotEmpty()) {
+            val customResult = testCustomGeminiKey(customKey)
+            if (customResult.status == ProviderConnectionStatus.READY) {
+                return customResult
+            }
+            // Also check if keyless Firebase AI Logic is healthy
+            val firebaseCheck = testFirebaseAiLogic()
+            return if (firebaseCheck.status == ProviderConnectionStatus.READY) {
+                ProviderHealth(
+                    status = ProviderConnectionStatus.ERROR,
+                    detail = "Saved Gemini key error (${customResult.detail}). Built-in Firebase AI Logic fallback is still active."
+                )
+            } else {
+                customResult
+            }
+        }
+        return testFirebaseAiLogic()
+    }
+
+    private suspend fun testCustomGeminiKey(apiKey: String): ProviderHealth = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", "Reply with OK"))
+                    )
+                )
+            )
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$REST_FAST_MODEL:generateContent")
+                .addHeader("x-goog-api-key", apiKey)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            httpClient.newCall(request).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    ProviderHealth(
+                        status = ProviderConnectionStatus.READY,
+                        detail = "Your Gemini API key is verified & online ($REST_FAST_MODEL)"
+                    )
+                } else {
+                    ProviderHealth(
+                        status = ProviderConnectionStatus.ERROR,
+                        detail = "HTTP ${resp.code} — please check your Gemini API key"
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ProviderHealth(
+                status = ProviderConnectionStatus.ERROR,
+                detail = e.localizedMessage ?: "Network error testing Gemini key"
+            )
+        }
+    }
+
+    private suspend fun testFirebaseAiLogic(): ProviderHealth {
         return try {
             val reply = withTimeout(20_000L) {
                 val sb = StringBuilder()
@@ -263,12 +474,12 @@ class GeminiManager {
             if (reply.isNotEmpty()) {
                 ProviderHealth(
                     status = ProviderConnectionStatus.READY,
-                    detail = "Firebase AI Logic online ($MODEL_PRIMARY / $MODEL_FAST_LITE)"
+                    detail = "Built-in Gemini AI Ready (no key needed — or add your own key below)"
                 )
             } else {
                 ProviderHealth(
                     status = ProviderConnectionStatus.ERROR,
-                    detail = "Received empty response from Firebase AI Logic"
+                    detail = "Received empty response from Gemini"
                 )
             }
         } catch (e: CancellationException) {
@@ -277,7 +488,7 @@ class GeminiManager {
             Log.e(TAG, "Gemini connection test failed", e)
             ProviderHealth(
                 status = ProviderConnectionStatus.ERROR,
-                detail = e.localizedMessage ?: "Firebase AI Logic connection failed"
+                detail = e.localizedMessage ?: "Gemini connection failed"
             )
         }
     }

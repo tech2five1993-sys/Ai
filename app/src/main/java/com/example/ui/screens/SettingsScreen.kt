@@ -1,120 +1,116 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ai.GeminiManager
-import com.example.ai.GroqManager
-import com.example.core.AiProviderType
-import com.example.core.PersonalityMode
-import com.example.core.ResponseStyle
-import com.example.core.YasminLanguage
-import com.example.ui.components.StatusPill
+import com.example.BuildConfig
+import com.example.core.AvatarState
+import com.example.core.YasminDestination
+import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.YasminGlowCard
-import com.example.ui.theme.AmethystSurfaceHigh
-import com.example.ui.theme.DeepRoyalContainer
-import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.AmberPending
+import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.MistLavender
-import com.example.ui.theme.NeonRoseError
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.PlasmaOrchid
+import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.YasminViewModel
-import com.example.voice.ElevenLabsManager
 
-private enum class SettingsTab(val label: String) {
+private enum class SettingsRoute(val title: String) {
+    HUB("Settings"),
+    CONNECTIONS("Connections"),
+    VOICE_LANGUAGE("Voice & language"),
     PERSONALITY("Personality"),
-    PROVIDERS("AI & Keys"),
-    MEMORY("Memory"),
-    LISTENING("Voice & UI"),
-    CONTROLS("Control & Rooms")
+    CHATS_MEMORY("Chats & memory"),
+    LOOK_FEEL("Look & feel"),
+    ORB_STUDIO("Orb style"),
+    VOICE_KEYBOARD("Voice keyboard"),
+    BROADCAST_ROOMS("Broadcast & Voice Rooms"),
+    PHONE_CONTROL("Phone control"),
+    PRIVACY_ABOUT("Privacy & about")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * LIA-style Settings Hub with dedicated sub-screens.
+ * Strictly omits Account Login/Logout, Join Community, YouTube/Facebook, and Setup Videos per user instructions.
+ */
 @Composable
 fun SettingsScreen(
     viewModel: YasminViewModel,
-    modifier: Modifier = Modifier
+    onNavigateRoot: (YasminDestination) -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val providersHealth by viewModel.providersHealth.collectAsStateWithLifecycle()
-    val groqKeys by viewModel.groqKeys.collectAsStateWithLifecycle()
-    val elevenLabsKey by viewModel.elevenLabsKey.collectAsStateWithLifecycle()
-    val activeGroqIndex by viewModel.activeGroqKeyIndex.collectAsStateWithLifecycle()
+    val perms by viewModel.permissionStatus.collectAsStateWithLifecycle()
+    val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableStateOf(SettingsTab.PERSONALITY) }
-
-    // Key entry dialogs
-    var showAddGroqDialog by remember { mutableStateOf(false) }
-    var editingGroqIndex by remember { mutableStateOf<Int?>(null) }
-    var groqKeyInput by remember { mutableStateOf("") }
-
-    var showElevenKeyDialog by remember { mutableStateOf(false) }
-    var elevenKeyInput by remember { mutableStateOf("") }
+    var currentRoute by rememberSaveable { mutableStateOf(SettingsRoute.HUB) }
+    var showUserNameDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshPermissions()
     }
 
+    BackHandler(enabled = currentRoute != SettingsRoute.HUB) {
+        currentRoute = when (currentRoute) {
+            SettingsRoute.PERSONALITY -> SettingsRoute.VOICE_LANGUAGE
+            SettingsRoute.ORB_STUDIO -> SettingsRoute.LOOK_FEEL
+            else -> SettingsRoute.HUB
+        }
+    }
+
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF130A26), ObsidianVoid, ObsidianVoid))
+                Brush.verticalGradient(listOf(Color(0xFF170D30), ObsidianVoid, ObsidianVoid))
             )
     ) {
         Column(
@@ -122,537 +118,227 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp)
                 .align(Alignment.TopCenter)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(
-                    text = "Settings & Connection Hub",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    text = "Personality · Encrypted Keys · Room Memory · Phone Control",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TelemetryCyan
-                )
-            }
-
-            // Section Selector Tabs
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SettingsTab.entries.forEach { tab ->
-                    FilterChip(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        modifier = Modifier.testTag("settings_tab_${tab.name.lowercase()}"),
-                        label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricViolet,
-                            selectedLabelColor = Color.White
+            if (currentRoute == SettingsRoute.HUB) {
+                // Hero Identity Header matching LIA Settings screenshots
+                YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AnimatedOrbStyleCanvas(
+                            style = settings.orbStyle,
+                            state = AvatarState.HAPPY,
+                            reduceMotion = settings.reduceMotion,
+                            size = 64.dp
                         )
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "${settings.assistantName.uppercase()} AI",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = StarlightWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Your Personal AI Assistant",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PlasmaOrchid
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} · Made in India",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MistLavender
+                            )
+                        }
+                    }
+                }
+
+                // SECTION: YOU
+                SettingsSectionHeader("YOU")
+                YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionTile(
+                        title = "Your name",
+                        subtitle = settings.userName,
+                        icon = Icons.Filled.Person,
+                        onClick = { showUserNameDialog = true },
+                        testTag = "settings_your_name"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Privacy controls",
+                        subtitle = "Keystore encryption, diagnostics & local wipe",
+                        icon = Icons.Filled.Security,
+                        onClick = { currentRoute = SettingsRoute.PRIVACY_ABOUT },
+                        testTag = "settings_privacy_controls"
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                when (selectedTab) {
-                    SettingsTab.PERSONALITY -> {
-                        var nameDraft by remember(settings.assistantName) { mutableStateOf(settings.assistantName) }
-                        var customDraft by remember(settings.customInstructions) { mutableStateOf(settings.customInstructions) }
-
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Text("Assistant Identity", style = MaterialTheme.typography.titleMedium)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = nameDraft,
-                                    onValueChange = { nameDraft = it },
-                                    label = { Text("Assistant Name") },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("assistant_name_input")
-                                )
-                                Button(
-                                    onClick = {
-                                        viewModel.updateSettings { it.copy(assistantName = nameDraft) }
-                                    },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                                ) {
-                                    Text("Save")
-                                }
-                            }
-                        }
-
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Text("Personality Mode (11 Options)", style = MaterialTheme.typography.titleMedium)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                PersonalityMode.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = settings.personality == mode,
-                                        onClick = { viewModel.updateSettings { it.copy(personality = mode) } },
-                                        modifier = Modifier.testTag("personality_${mode.name.lowercase()}"),
-                                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ElectricViolet,
-                                            selectedLabelColor = Color.White
-                                        )
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = settings.personality.promptDirective,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TelemetryCyan
-                            )
-                        }
-
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Text("Language & Response Style", style = MaterialTheme.typography.titleMedium)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Language", style = MaterialTheme.typography.labelMedium, color = MistLavender)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                YasminLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = settings.language == lang,
-                                        onClick = { viewModel.updateSettings { it.copy(language = lang) } },
-                                        label = { Text(lang.label, style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = DeepRoyalContainer,
-                                            selectedLabelColor = TelemetryCyan
-                                        )
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("Response Style", style = MaterialTheme.typography.labelMedium, color = MistLavender)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ResponseStyle.entries.forEach { style ->
-                                    FilterChip(
-                                        selected = settings.responseStyle == style,
-                                        onClick = { viewModel.updateSettings { it.copy(responseStyle = style) } },
-                                        label = { Text(style.label, style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = DeepRoyalContainer,
-                                            selectedLabelColor = TelemetryCyan
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Text("Custom Instructions", style = MaterialTheme.typography.titleMedium)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = customDraft,
-                                onValueChange = { customDraft = it },
-                                label = { Text("Editable system instructions for ${settings.assistantName}") },
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("custom_instructions_input")
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = {
-                                    viewModel.updateSettings { it.copy(customInstructions = customDraft) }
-                                },
-                                modifier = Modifier.align(Alignment.End),
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                            ) {
-                                Text("Save Instructions")
-                            }
-                        }
-                    }
-
-                    SettingsTab.PROVIDERS -> {
-                        // Active Brain Switcher
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Text("Active Primary AI Brain", style = MaterialTheme.typography.titleMedium)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AiProviderType.entries.forEach { provider ->
-                                    FilterChip(
-                                        selected = settings.activeProvider == provider,
-                                        onClick = { viewModel.updateSettings { it.copy(activeProvider = provider) } },
-                                        modifier = Modifier.testTag("provider_select_${provider.name.lowercase()}"),
-                                        label = { Text(provider.label, style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ElectricViolet,
-                                            selectedLabelColor = Color.White
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        // A. GEMINI (Firebase AI Logic — Zero Key!)
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Gemini (Firebase AI Logic)", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = "Keyless App Check authentication · Streaming & Vision",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MistLavender
-                                    )
-                                }
-                                StatusPill(status = providersHealth.gemini.status)
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = providersHealth.gemini.detail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TelemetryCyan
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(
-                                    GeminiManager.MODEL_PRIMARY to "gemini-4-hydrogen",
-                                    GeminiManager.MODEL_FAST_LITE to "gemini-3.5-flash-lite"
-                                ).forEach { (modelId, label) ->
-                                    FilterChip(
-                                        selected = settings.geminiModel == modelId,
-                                        onClick = { viewModel.updateSettings { it.copy(geminiModel = modelId) } },
-                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = { viewModel.testGeminiConnection() },
-                                enabled = !providersHealth.isTestingGemini,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("test_gemini_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                            ) {
-                                if (providersHealth.isTestingGemini) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-                                Text("Test Gemini Connection")
-                            }
-                        }
-
-                        // B. GROQ (Multi-Key Encrypted Pool + Rotation)
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Groq Fast Chat (Multi-Key)", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = "Key rotation on HTTP 429 + Gemini automatic fallback",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MistLavender
-                                    )
-                                }
-                                StatusPill(status = providersHealth.groq.status)
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = providersHealth.groq.detail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TelemetryCyan
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            // Groq Model Selector
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                GroqManager.SUPPORTED_MODELS.forEach { model ->
-                                    FilterChip(
-                                        selected = settings.groqModel == model,
-                                        onClick = { viewModel.updateSettings { it.copy(groqModel = model) } },
-                                        label = { Text(model, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            groqKeys.forEachIndexed { idx, key ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = AmethystSurfaceHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (idx == activeGroqIndex) TelemetryCyan.copy(alpha = 0.6f) else Color.Transparent
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.VpnKey, contentDescription = null, tint = ElectricViolet, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Key #${idx + 1}" + if (idx == activeGroqIndex) " (Active)" else "", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
-                                            Text(viewModel.maskKey(key), style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        IconButton(onClick = {
-                                            editingGroqIndex = idx
-                                            groqKeyInput = ""
-                                            showAddGroqDialog = true
-                                        }) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Update Groq key", tint = MistLavender)
-                                        }
-                                        IconButton(onClick = { viewModel.removeGroqKey(idx) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete Groq key", tint = NeonRoseError)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        editingGroqIndex = null
-                                        groqKeyInput = ""
-                                        showAddGroqDialog = true
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("add_groq_key_button")
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Add Key")
-                                }
-                                Button(
-                                    onClick = { viewModel.testGroqConnection() },
-                                    enabled = !providersHealth.isTestingGroq,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("test_groq_button"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                                ) {
-                                    if (providersHealth.isTestingGroq) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text("Validate Keys")
-                                }
-                            }
-                        }
-
-                        // C. ELEVENLABS (Natural Female Voice + Android TTS Fallback)
-                        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("ElevenLabs Natural Voice", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = "Falls back to Android TTS when disabled or unconfigured",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MistLavender
-                                    )
-                                }
-                                StatusPill(status = providersHealth.elevenLabs.status)
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Enable ElevenLabs Voice", style = MaterialTheme.typography.bodyMedium)
-                                Switch(
-                                    checked = settings.elevenLabsEnabled,
-                                    onCheckedChange = { enabled ->
-                                        viewModel.updateSettings { it.copy(elevenLabsEnabled = enabled) }
-                                    },
-                                    modifier = Modifier.testTag("elevenlabs_enable_switch")
-                                )
-                            }
-                            Text(
-                                text = "Stored Key: ${viewModel.maskKey(elevenLabsKey)} · ${providersHealth.elevenLabs.detail}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TelemetryCyan
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ElevenLabsManager.VOICE_PRESETS.forEach { preset ->
-                                    FilterChip(
-                                        selected = settings.elevenLabsVoiceId == preset.id,
-                                        onClick = {
-                                            viewModel.updateSettings {
-                                                it.copy(
-                                                    elevenLabsVoiceId = preset.id,
-                                                    elevenLabsVoiceName = preset.name
-                                                )
-                                            }
-                                        },
-                                        label = { Text(preset.name, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        elevenKeyInput = ""
-                                        showElevenKeyDialog = true
-                                    },
-                                    modifier = Modifier.testTag("save_elevenlabs_key_button")
-                                ) {
-                                    Text(if (elevenLabsKey.isBlank()) "Save Key" else "Update Key")
-                                }
-                                if (elevenLabsKey.isNotBlank()) {
-                                    OutlinedButton(onClick = { viewModel.deleteElevenLabsKey() }) {
-                                        Text("Delete Key", color = NeonRoseError)
-                                    }
-                                }
-                                OutlinedButton(onClick = { viewModel.previewVoice() }) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Preview")
-                                }
-                                Button(
-                                    onClick = { viewModel.testElevenLabsConnection() },
-                                    enabled = !providersHealth.isTestingElevenLabs,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Test")
-                                }
-                            }
-                        }
-                    }
-
-                    SettingsTab.MEMORY -> {
-                        PermanentMemoryPanel(viewModel = viewModel)
-                    }
-
-                    SettingsTab.LISTENING -> {
-                        ListeningAndLookFeelPanel(viewModel = viewModel)
-                    }
-
-                    SettingsTab.CONTROLS -> {
-                        ControlsAndRoomsPanel(viewModel = viewModel)
-                    }
+                // SECTION: AI SETTINGS
+                SettingsSectionHeader("AI SETTINGS")
+                YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionTile(
+                        title = "Connections",
+                        subtitle = "Gemini key, Groq multi-keys & ElevenLabs",
+                        icon = Icons.Filled.Key,
+                        badgeText = "Ready",
+                        badgeColor = EmeraldOnline,
+                        onClick = { currentRoute = SettingsRoute.CONNECTIONS },
+                        testTag = "settings_connections"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Voice & language",
+                        subtitle = "${settings.selectedVoice.displayName} · ${settings.personality.label} · ${settings.language.label}",
+                        icon = Icons.Filled.RecordVoiceOver,
+                        onClick = { currentRoute = SettingsRoute.VOICE_LANGUAGE },
+                        testTag = "settings_voice_language"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Chats & memory",
+                        subtitle = "$memoryCount permanent memories · JSON export",
+                        icon = Icons.Filled.Psychology,
+                        onClick = { currentRoute = SettingsRoute.CHATS_MEMORY },
+                        testTag = "settings_chats_memory"
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                // SECTION: APP SETTINGS
+                SettingsSectionHeader("APP SETTINGS")
+                YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionTile(
+                        title = "Look & feel",
+                        subtitle = "${settings.orbStyle.label} orb · ${settings.homeCharacter.label} 3D",
+                        icon = Icons.Filled.Palette,
+                        onClick = { currentRoute = SettingsRoute.LOOK_FEEL },
+                        testTag = "settings_look_feel"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Voice keyboard",
+                        subtitle = "System-wide Hindi, English & Hinglish typing",
+                        icon = Icons.Filled.Keyboard,
+                        badgeText = if (perms.voiceKeyboardEnabled) "Ready" else "Turn on",
+                        badgeColor = if (perms.voiceKeyboardEnabled) EmeraldOnline else AmberPending,
+                        onClick = { currentRoute = SettingsRoute.VOICE_KEYBOARD },
+                        testTag = "settings_voice_keyboard"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Broadcast & Voice Rooms",
+                        subtitle = "Live RTC voice rooms & room codes",
+                        icon = Icons.Filled.Podcasts,
+                        onClick = { currentRoute = SettingsRoute.BROADCAST_ROOMS },
+                        testTag = "settings_broadcast_rooms"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Phone control",
+                        subtitle = "Accessibility, notifications & app launcher",
+                        icon = Icons.Filled.PhoneAndroid,
+                        onClick = { currentRoute = SettingsRoute.PHONE_CONTROL },
+                        testTag = "settings_phone_control"
+                    )
+                }
+
+                // SECTION: ABOUT
+                SettingsSectionHeader("ABOUT")
+                YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionTile(
+                        title = "Privacy & about",
+                        subtitle = "Diagnostics, Hindi guide & security info",
+                        icon = Icons.Filled.Info,
+                        onClick = { currentRoute = SettingsRoute.PRIVACY_ABOUT },
+                        testTag = "settings_privacy_about"
+                    )
+                }
+            } else {
+                // Sub-screen Top Navigation Bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            currentRoute = when (currentRoute) {
+                                SettingsRoute.PERSONALITY -> SettingsRoute.VOICE_LANGUAGE
+                                SettingsRoute.ORB_STUDIO -> SettingsRoute.LOOK_FEEL
+                                else -> SettingsRoute.HUB
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_sub_back_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = StarlightWhite)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = currentRoute.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = StarlightWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                when (currentRoute) {
+                    SettingsRoute.CONNECTIONS -> ConnectionsSubPanel(viewModel)
+                    SettingsRoute.VOICE_LANGUAGE -> VoiceAndLanguageSubPanel(
+                        viewModel = viewModel,
+                        onOpenPersonalityScreen = { currentRoute = SettingsRoute.PERSONALITY }
+                    )
+                    SettingsRoute.PERSONALITY -> PersonalityPickerSubPanel(viewModel)
+                    SettingsRoute.CHATS_MEMORY -> PermanentMemoryPanel(viewModel)
+                    SettingsRoute.LOOK_FEEL -> LookAndFeelSubPanel(
+                        viewModel = viewModel,
+                        onOpenOrbStudio = { currentRoute = SettingsRoute.ORB_STUDIO },
+                        onOpen3DForge = { onNavigateRoot(YasminDestination.FORGE) }
+                    )
+                    SettingsRoute.ORB_STUDIO -> OrbStyleStudioSubPanel(viewModel)
+                    SettingsRoute.VOICE_KEYBOARD,
+                    SettingsRoute.BROADCAST_ROOMS,
+                    SettingsRoute.PHONE_CONTROL -> ControlsAndRoomsPanel(viewModel)
+                    SettingsRoute.PRIVACY_ABOUT -> AboutScreen(viewModel = viewModel)
+                    SettingsRoute.HUB -> Unit
+                }
             }
         }
     }
 
-    // Add / Update Groq Key Dialog
-    if (showAddGroqDialog) {
+    if (showUserNameDialog) {
+        var nameDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
         AlertDialog(
-            onDismissRequest = { showAddGroqDialog = false },
-            title = { Text(if (editingGroqIndex == null) "Add Groq API Key" else "Update Groq Key #${editingGroqIndex!! + 1}") },
+            onDismissRequest = { showUserNameDialog = false },
+            title = { Text("Your name") },
             text = {
-                Column {
-                    Text(
-                        text = "Encrypted locally with Android Keystore (AES-256-GCM).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MistLavender
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = groqKeyInput,
-                        onValueChange = { groqKeyInput = it },
-                        label = { Text("Groq API Key (gsk_...)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("What should YASMIN call you?") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("user_name_input")
+                )
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val idx = editingGroqIndex
-                        if (idx == null) viewModel.addGroqKey(groqKeyInput)
-                        else viewModel.updateGroqKey(idx, groqKeyInput)
-                        showAddGroqDialog = false
-                    }
-                ) { Text("Save Encrypted") }
+                Button(onClick = {
+                    viewModel.updateSettings { it.copy(userName = nameDraft) }
+                    showUserNameDialog = false
+                }) { Text("Save") }
             },
             dismissButton = {
-                TextButton(onClick = { showAddGroqDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showUserNameDialog = false }) { Text("Cancel") }
             }
         )
     }
+}
 
-    // Save / Update ElevenLabs Key Dialog
-    if (showElevenKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { showElevenKeyDialog = false },
-            title = { Text("Save ElevenLabs API Key") },
-            text = {
-                Column {
-                    Text(
-                        text = "Stored securely inside Android Keystore. Used only when ElevenLabs Voice is enabled.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MistLavender
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = elevenKeyInput,
-                        onValueChange = { elevenKeyInput = it },
-                        label = { Text("ElevenLabs xi-api-key") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.saveElevenLabsKey(elevenKeyInput)
-                        showElevenKeyDialog = false
-                    }
-                ) { Text("Save Encrypted") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showElevenKeyDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        color = TelemetryCyan,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp)
+    )
 }

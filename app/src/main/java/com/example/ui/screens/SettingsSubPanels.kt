@@ -443,7 +443,7 @@ fun ControlsAndRoomsPanel(viewModel: YasminViewModel) {
         Text("Quick App Launch Integrations", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
         Spacer(modifier = Modifier.height(6.dp))
         val apps = listOf(
-            "WhatsApp", "Instagram", "YouTube", "Gmail", "Chrome",
+            "WhatsApp", "Instagram", "Gmail", "Chrome",
             "Google Maps", "Phone", "Messages", "Camera", "Gallery", "Settings", "File Manager"
         )
         FlowRow(

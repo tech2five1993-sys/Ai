@@ -29,17 +29,25 @@ class AIBrainManager(
         private const val TAG = "AIBrainManager"
     }
 
-    suspend fun buildSystemInstruction(settings: YasminSettings, userQuery: String): String {
+    suspend fun buildSystemInstruction(
+        settings: YasminSettings,
+        userQuery: String,
+        liveVoiceMode: Boolean = false
+    ): String {
         val memoryContext = memoryManager.buildMemoryContextPrompt(userQuery)
         return buildString {
-            appendLine("You are ${settings.assistantName}, an advanced personal Android AI operating assistant.")
+            appendLine("You are ${settings.assistantName}, a futuristic, expressive personal Android AI assistant.")
+            appendLine("The user's name is ${settings.userName}. Address them naturally as ${settings.userName} when appropriate.")
             appendLine("Personality (${settings.personality.label}): ${settings.personality.promptDirective}")
             appendLine("Language (${settings.language.label}): ${settings.language.directive}")
             appendLine("Response Style (${settings.responseStyle.label}): ${settings.responseStyle.directive}")
+            if (liveVoiceMode) {
+                appendLine("LIVE VOICE MODE: You are talking live out loud right now. Respond immediately in 1 to 3 short, natural, spoken sentences. Do NOT use markdown, asterisks, emojis, or bullet lists so speech starts smoothly and instantaneously.")
+            }
             if (settings.customInstructions.isNotBlank()) {
                 appendLine("User Custom Instructions: ${settings.customInstructions.trim()}")
             }
-            appendLine("Honesty Rule: Never claim you executed a phone action unless the system confirms it succeeded. If an action needs permission, say so clearly.")
+            appendLine("Honesty Rule: Never claim you executed a phone action unless the system confirms it succeeded.")
             if (memoryContext.isNotBlank()) {
                 appendLine()
                 appendLine(memoryContext)
@@ -47,14 +55,14 @@ class AIBrainManager(
         }
     }
 
-    /**
-     * Fast deterministic local matcher for explicit phone control requests, paired with
-     * Gemini structured TaskPlanner for natural language commands.
-     */
-    suspend fun detectPlannedAction(prompt: String, settings: YasminSettings): PlannedAction? {
+    suspend fun detectPlannedAction(
+        prompt: String,
+        settings: YasminSettings,
+        fastOnly: Boolean = false
+    ): PlannedAction? {
         val fastLocal = detectDeterministicAction(prompt)
         if (fastLocal != null) return fastLocal
-        if (settings.activeProvider == AiProviderType.OFFLINE) return null
+        if (fastOnly || settings.activeProvider == AiProviderType.OFFLINE) return null
         return geminiManager.planActionIfNeeded(prompt)
     }
 
@@ -66,7 +74,6 @@ class AIBrainManager(
             val appTargets = listOf(
                 "whatsapp" to "WhatsApp",
                 "instagram" to "Instagram",
-                "youtube" to "YouTube",
                 "gmail" to "Gmail",
                 "chrome" to "Chrome",
                 "maps" to "Google Maps",
@@ -124,49 +131,60 @@ class AIBrainManager(
         settings: YasminSettings,
         historyMessages: List<MessageEntity>,
         attachedImage: Bitmap? = null,
+        liveVoiceMode: Boolean = false,
+        onDelta: ((String) -> Unit)? = null,
         onStreamChunk: (String) -> Unit
     ): BrainTurnResult {
-        avatarManager.setState(AvatarState.THINKING, "Thinking...")
+        avatarManager.setState(AvatarState.THINKING, if (liveVoiceMode) "Replying..." else "Thinking...")
         memoryManager.autoCaptureExplicitMemory(prompt)
 
         val plannedAction = if (attachedImage == null) {
-            detectPlannedAction(prompt, settings)
+            detectPlannedAction(prompt, settings, fastOnly = liveVoiceMode)
         } else null
 
         if (plannedAction != null) {
             avatarManager.setState(AvatarState.PROCESSING, "Preparing action plan...")
         }
 
-        val systemInstruction = buildSystemInstruction(settings, prompt)
+        val systemInstruction = buildSystemInstruction(settings, prompt, liveVoiceMode)
 
         try {
             val (reply, usedProvider) = when {
                 attachedImage != null -> {
-                    // Multimodal vision always uses Gemini via Firebase AI Logic.
                     geminiManager.streamChatReply(
                         preferredModel = settings.geminiModel,
                         systemInstruction = systemInstruction,
                         historyMessages = historyMessages,
                         userPrompt = prompt,
                         attachedImage = attachedImage,
+                        lowLatencyVoice = false,
+                        onDelta = onDelta,
                         onChunk = onStreamChunk
                     )
                 }
 
                 settings.activeProvider == AiProviderType.OFFLINE -> {
                     val offline = offlineAIManager.generateLocalReply(prompt, settings)
+                    onDelta?.invoke(offline.first)
                     onStreamChunk(offline.first)
                     offline
                 }
 
-                settings.activeProvider == AiProviderType.GROQ -> {
+                settings.activeProvider == AiProviderType.GROQ && !liveVoiceMode -> {
                     try {
+                        var lastLen = 0
                         groqManager.streamChatReply(
                             model = settings.groqModel,
                             systemInstruction = systemInstruction,
                             historyMessages = historyMessages,
                             userPrompt = prompt,
-                            onChunk = onStreamChunk
+                            onChunk = { accumulated ->
+                                if (accumulated.length > lastLen) {
+                                    onDelta?.invoke(accumulated.substring(lastLen))
+                                    lastLen = accumulated.length
+                                }
+                                onStreamChunk(accumulated)
+                            }
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -177,6 +195,8 @@ class AIBrainManager(
                             systemInstruction = systemInstruction,
                             historyMessages = historyMessages,
                             userPrompt = prompt,
+                            lowLatencyVoice = liveVoiceMode,
+                            onDelta = onDelta,
                             onChunk = onStreamChunk
                         )
                     }
@@ -188,12 +208,16 @@ class AIBrainManager(
                         systemInstruction = systemInstruction,
                         historyMessages = historyMessages,
                         userPrompt = prompt,
+                        lowLatencyVoice = liveVoiceMode,
+                        onDelta = onDelta,
                         onChunk = onStreamChunk
                     )
                 }
             }
 
-            avatarManager.setState(AvatarState.HAPPY, "Ready")
+            if (!liveVoiceMode) {
+                avatarManager.setState(AvatarState.HAPPY, "Ready")
+            }
             return BrainTurnResult(
                 replyText = reply,
                 providerUsed = usedProvider,

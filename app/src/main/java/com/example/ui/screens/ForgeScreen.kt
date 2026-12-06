@@ -1,22 +1,12 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.graphics.Color as AndroidColor
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,307 +14,189 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AvatarState
-import com.example.ui.components.YasminGlowCard
-import com.example.ui.theme.AmethystSurface
-import com.example.ui.theme.DeepRoyalContainer
+import com.example.core.HomeCharacterStyle
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlowStatusChip
+import com.example.ui.components.Yasmin3DAvatarView
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
+import com.example.ui.theme.GlowingBorderColor
+import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.TelemetryCyan
+import com.example.ui.theme.StarlightWhite
 import com.example.viewmodel.YasminViewModel
 
-private class ForgeBridge(
-    private val onReady: () -> Unit,
-    private val onTap: () -> Unit,
-    private val onStateAck: (String) -> Unit
-) {
-    @JavascriptInterface
-    fun onAvatarReady() {
-        onReady()
-    }
-
-    @JavascriptInterface
-    fun onAvatarTapped() {
-        onTap()
-    }
-
-    @JavascriptInterface
-    fun onStateChanged(stateKey: String) {
-        onStateAck(stateKey)
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ForgeScreen(
     viewModel: YasminViewModel,
-    modifier: Modifier = Modifier
+    onBack: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
-    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lightingPreset by remember { mutableStateOf("cyber") }
+    var resetCounter by remember { mutableIntStateOf(0) }
 
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            if (voiceState.isListening) viewModel.stopVoiceCapture()
-            else viewModel.startVoiceCapture(wakeWordOnly = false)
-        } else {
-            Toast.makeText(context, "Microphone permission is required to talk with the 3D Avatar.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // Push live AvatarState changes into Three.js WebView via ForgeBridge
-    LaunchedEffect(avatarSnapshot.state, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "window.setAvatarState && window.setAvatarState('${avatarSnapshot.state.jsKey}');",
-            null
-        )
-    }
-
-    // Push real-time audio lip-sync amplitude into 3D mouth rig
-    LaunchedEffect(avatarSnapshot.lipSyncLevel, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "window.setLipSync && window.setLipSync(${avatarSnapshot.lipSyncLevel});",
-            null
-        )
-    }
-
-    LaunchedEffect(lightingPreset, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "window.setLightingPreset && window.setLightingPreset('$lightingPreset');",
-            null
-        )
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.destroy()
-            webViewRef = null
-        }
-    }
-
-    Box(
-        modifier = modifier
+    Column(
+        modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(bottom = 86.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Full-bleed 3D Three.js WebView Stage
-        AndroidView(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("forge_3d_webview"),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(AndroidColor.TRANSPARENT)
-                    this.settings.javaScriptEnabled = true
-                    this.settings.domStorageEnabled = true
-                    this.settings.allowFileAccess = false
-                    this.settings.allowContentAccess = false
-                    this.settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    webChromeClient = WebChromeClient()
-                    webViewClient = WebViewClient()
-                    addJavascriptInterface(
-                        ForgeBridge(
-                            onReady = { post { viewModel.markForgeWebGlReady(true) } },
-                            onTap = {
-                                post {
-                                    viewModel.setAvatarState(AvatarState.HAPPY)
-                                    viewModel.previewVoice()
-                                }
-                            },
-                            onStateAck = { /* State acknowledged by 3D Forge */ }
-                        ),
-                        "ForgeBridge"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("forge_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = StarlightWhite)
+                    }
+                }
+                Column {
+                    Text(
+                        text = "${settings.assistantName} 3D Forge",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = StarlightWhite,
+                        fontWeight = FontWeight.Bold
                     )
-                    loadUrl("file:///android_asset/forge/forge.html")
-                    webViewRef = this
+                    Text(
+                        text = "Drag to orbit · Tap to greet · Live lip-sync",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MistLavender
+                    )
                 }
             }
-        )
+            GlowStatusChip(
+                text = if (avatarSnapshot.isWebGlReady) "3D Live" else "Loading...",
+                color = EmeraldOnline
+            )
+        }
 
-        // Top Floating Telemetry HUD
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(340.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .border(1.2.dp, GlowingBorderColor, RoundedCornerShape(28.dp))
+                .background(MidnightVelvet)
         ) {
-            Surface(
-                color = AmethystSurface.copy(alpha = 0.82f),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.6f))
+            Yasmin3DAvatarView(
+                avatarState = avatarSnapshot.state,
+                lipSyncLevel = avatarSnapshot.lipSyncLevel,
+                characterStyle = settings.homeCharacter,
+                compactMode = false,
+                lightingPreset = lightingPreset,
+                resetCameraTrigger = resetCounter,
+                onReadyChanged = { viewModel.markForgeWebGlReady(it) },
+                onAvatarTapped = { viewModel.previewVoice() },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Character Style Selector
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text("3D Character Style", style = MaterialTheme.typography.titleSmall, color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${settings.assistantName} · ${avatarSnapshot.state.displayLabel.uppercase()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (avatarSnapshot.isWebGlReady) TelemetryCyan else MistLavender
+                HomeCharacterStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = settings.homeCharacter == style,
+                        onClick = { viewModel.updateSettings { it.copy(homeCharacter = style) } },
+                        label = { Text(style.label) }
                     )
                 }
             }
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("cyber" to "Cyber", "neon" to "Neon", "studio" to "Studio").forEach { (key, label) ->
+        // Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = { viewModel.previewVoice() },
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                modifier = Modifier.weight(1f).testTag("forge_test_speak_btn")
+            ) {
+                Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Test Lip-Sync")
+            }
+            OutlinedButton(
+                onClick = { resetCounter++ },
+                modifier = Modifier.weight(1f).testTag("forge_reset_camera_btn")
+            ) {
+                Icon(Icons.Filled.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Reset View")
+            }
+        }
+
+        // Lighting & Expressions
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text("Lighting & Expressions", style = MaterialTheme.typography.titleSmall, color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("cyber" to "Cyber Glow", "studio" to "Studio Light", "neon" to "Neon Rim").forEach { (key, label) ->
                     FilterChip(
                         selected = lightingPreset == key,
                         onClick = { lightingPreset = key },
-                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = DeepRoyalContainer,
-                            selectedLabelColor = TelemetryCyan
-                        )
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        webViewRef?.evaluateJavascript("window.resetCamera && window.resetCamera();", null)
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("forge_reset_camera_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CenterFocusStrong,
-                        contentDescription = "Reset 3D camera",
-                        tint = Color.White
+                        label = { Text(label) }
                     )
                 }
             }
-        }
-
-        // Bottom Interactive Avatar Control Dock (all 9 states + Live Voice Talk)
-        YasminGlowCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            glowAlpha = 0.68f,
-            containerColor = AmethystSurface.copy(alpha = 0.88f)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "3D Avatar States (Drag avatar to orbit)",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = voiceState.partialTranscript.ifBlank { avatarSnapshot.statusCaption },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TelemetryCyan
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            if (voiceState.isSpeaking) viewModel.stopSpeaking()
-                            else viewModel.previewVoice()
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("forge_test_lipsync_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = DeepRoyalContainer)
-                    ) {
-                        Icon(
-                            imageVector = if (voiceState.isSpeaking) Icons.Default.Stop else Icons.Default.VolumeUp,
-                            contentDescription = "Test avatar lip-sync",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (voiceState.isSpeaking) "Stop" else "Lip-Sync")
-                    }
-                    Button(
-                        onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("forge_talk_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (voiceState.isListening) EmeraldOnline else ElectricViolet
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (voiceState.isListening) Icons.Default.Stop else Icons.Default.Mic,
-                            contentDescription = "Talk to 3D avatar",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (voiceState.isListening) "Listening" else "Talk")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AvatarState.entries.forEach { state ->
+                AvatarState.entries.forEach { st ->
                     FilterChip(
-                        selected = avatarSnapshot.state == state,
-                        onClick = { viewModel.setAvatarState(state) },
-                        modifier = Modifier.testTag("avatar_state_${state.jsKey}"),
-                        label = {
-                            Text(
-                                text = state.displayLabel,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ElectricViolet,
-                            selectedLabelColor = Color.White
-                        )
+                        selected = avatarSnapshot.state == st,
+                        onClick = { viewModel.setAvatarState(st) },
+                        label = { Text(st.displayLabel) }
                     )
                 }
             }

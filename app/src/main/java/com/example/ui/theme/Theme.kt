@@ -5,9 +5,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.core.AppThemeMode
 
-private val LiaNovaDarkColorScheme = darkColorScheme(
+private val LiaNovaMidnightColorScheme = darkColorScheme(
     primary = ElectricViolet,
     onPrimary = StarlightWhite,
     primaryContainer = DeepRoyalContainer,
@@ -39,6 +41,13 @@ private val LiaNovaDarkColorScheme = darkColorScheme(
     onErrorContainer = StarlightWhite
 )
 
+private val LiaNovaObsidianColorScheme = LiaNovaMidnightColorScheme.copy(
+    background = Color(0xFF030306),
+    surface = Color(0xFF09090F),
+    surfaceVariant = Color(0xFF12121C),
+    primary = Color(0xFF9333EA)
+)
+
 private val LiaNovaShapes = Shapes(
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
@@ -48,10 +57,15 @@ private val LiaNovaShapes = Shapes(
 
 @Composable
 fun LiaNovaTheme(
+    themeMode: AppThemeMode = AppThemeMode.MIDNIGHT,
     content: @Composable () -> Unit
 ) {
+    val scheme = when (themeMode) {
+        AppThemeMode.DARK -> LiaNovaObsidianColorScheme
+        AppThemeMode.MIDNIGHT, AppThemeMode.SYSTEM -> LiaNovaMidnightColorScheme
+    }
     MaterialTheme(
-        colorScheme = LiaNovaDarkColorScheme,
+        colorScheme = scheme,
         typography = LiaNovaTypography,
         shapes = LiaNovaShapes,
         content = content

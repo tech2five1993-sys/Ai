@@ -22,7 +22,7 @@ class YasminAppContainer(context: Context) {
     val settingsManager: SettingsManager = SettingsManager(appContext)
     val memoryManager: MemoryManager = MemoryManager(database.memoryDao(), database.chatDao())
     val avatarManager: AvatarManager = AvatarManager()
-    val geminiManager: GeminiManager = GeminiManager()
+    val geminiManager: GeminiManager = GeminiManager(securityManager)
     val groqManager: GroqManager = GroqManager(securityManager)
     val offlineAIManager: OfflineAIManager = OfflineAIManager(memoryManager)
     val aiBrainManager: AIBrainManager = AIBrainManager(

@@ -16,6 +16,7 @@ private val Context.yasminDataStore: DataStore<Preferences> by preferencesDataSt
 class SettingsManager(private val context: Context) {
 
     private object Keys {
+        val USER_NAME = stringPreferencesKey("user_name")
         val ASSISTANT_NAME = stringPreferencesKey("assistant_name")
         val PERSONALITY = stringPreferencesKey("personality")
         val LANGUAGE = stringPreferencesKey("language")
@@ -24,6 +25,8 @@ class SettingsManager(private val context: Context) {
         val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val GROQ_MODEL = stringPreferencesKey("groq_model")
+        val SELECTED_VOICE = stringPreferencesKey("selected_voice")
+        val VOICE_MODEL = stringPreferencesKey("voice_model")
         val ELEVENLABS_ENABLED = booleanPreferencesKey("elevenlabs_enabled")
         val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val ELEVENLABS_VOICE_NAME = stringPreferencesKey("elevenlabs_voice_name")
@@ -35,64 +38,55 @@ class SettingsManager(private val context: Context) {
         val CONTINUOUS_VOICE = booleanPreferencesKey("continuous_voice")
         val GLOW_INTENSITY = floatPreferencesKey("glow_intensity")
         val AUTO_SPEAK_REPLIES = booleanPreferencesKey("auto_speak_replies")
+        val ORB_STYLE = stringPreferencesKey("orb_style")
+        val HOME_CHARACTER = stringPreferencesKey("home_character")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
     }
 
-    val settingsFlow: Flow<YasminSettings> = context.yasminDataStore.data.map { prefs ->
-        YasminSettings(
-            assistantName = prefs[Keys.ASSISTANT_NAME]?.takeIf { it.isNotBlank() } ?: "YASMIN",
-            personality = prefs[Keys.PERSONALITY]?.let { name ->
-                runCatching { PersonalityMode.valueOf(name) }.getOrNull()
-            } ?: PersonalityMode.FRIENDLY,
-            language = prefs[Keys.LANGUAGE]?.let { name ->
-                runCatching { YasminLanguage.valueOf(name) }.getOrNull()
-            } ?: YasminLanguage.HINGLISH,
-            responseStyle = prefs[Keys.RESPONSE_STYLE]?.let { name ->
-                runCatching { ResponseStyle.valueOf(name) }.getOrNull()
-            } ?: ResponseStyle.BALANCED,
-            customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
-            activeProvider = prefs[Keys.ACTIVE_PROVIDER]?.let { name ->
-                runCatching { AiProviderType.valueOf(name) }.getOrNull()
-            } ?: AiProviderType.GEMINI,
-            geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-4-hydrogen",
-            groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
-            elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
-            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "EXAVITQu4vr4xnSDxMaL",
-            elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: "Sarah (Natural Female)",
-            speechSpeed = prefs[Keys.SPEECH_SPEED] ?: 1.0f,
-            voiceVolume = prefs[Keys.VOICE_VOLUME] ?: 1.0f,
-            listenOnAppOpen = prefs[Keys.LISTEN_ON_OPEN] ?: false,
-            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
-            wakeWord = prefs[Keys.WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "YASMIN",
-            continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE] ?: false,
-            glowIntensity = prefs[Keys.GLOW_INTENSITY] ?: 0.85f,
-            autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false
-        )
-    }
+    private fun readSettings(prefs: Preferences): YasminSettings = YasminSettings(
+        userName = prefs[Keys.USER_NAME]?.takeIf { it.isNotBlank() } ?: "Boss",
+        assistantName = prefs[Keys.ASSISTANT_NAME]?.takeIf { it.isNotBlank() } ?: "YASMIN",
+        personality = prefs[Keys.PERSONALITY]?.let { runCatching { PersonalityMode.valueOf(it) }.getOrNull() }
+            ?: PersonalityMode.FRIENDLY,
+        language = prefs[Keys.LANGUAGE]?.let { runCatching { YasminLanguage.valueOf(it) }.getOrNull() }
+            ?: YasminLanguage.HINGLISH,
+        responseStyle = prefs[Keys.RESPONSE_STYLE]?.let { runCatching { ResponseStyle.valueOf(it) }.getOrNull() }
+            ?: ResponseStyle.NATURAL,
+        customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
+        activeProvider = prefs[Keys.ACTIVE_PROVIDER]?.let { runCatching { AiProviderType.valueOf(it) }.getOrNull() }
+            ?: AiProviderType.GEMINI,
+        geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-4-hydrogen",
+        groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
+        selectedVoice = prefs[Keys.SELECTED_VOICE]?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
+            ?: VoicePreset.KORE,
+        voiceModel = prefs[Keys.VOICE_MODEL] ?: "Gemini Fast Live Voice",
+        elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
+        elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "EXAVITQu4vr4xnSDxMaL",
+        elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: "Sarah (Natural Female)",
+        speechSpeed = prefs[Keys.SPEECH_SPEED] ?: 1.05f,
+        voiceVolume = prefs[Keys.VOICE_VOLUME] ?: 1.0f,
+        listenOnAppOpen = prefs[Keys.LISTEN_ON_OPEN] ?: false,
+        wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
+        wakeWord = prefs[Keys.WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "YASMIN",
+        continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE] ?: true,
+        glowIntensity = prefs[Keys.GLOW_INTENSITY] ?: 0.85f,
+        autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
+        orbStyle = prefs[Keys.ORB_STYLE]?.let { runCatching { OrbStyle.valueOf(it) }.getOrNull() }
+            ?: OrbStyle.CLASSIC,
+        homeCharacter = prefs[Keys.HOME_CHARACTER]?.let { runCatching { HomeCharacterStyle.valueOf(it) }.getOrNull() }
+            ?: HomeCharacterStyle.CYBER_YASMIN,
+        themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
+            ?: AppThemeMode.MIDNIGHT,
+        reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false
+    )
+
+    val settingsFlow: Flow<YasminSettings> = context.yasminDataStore.data.map { readSettings(it) }
 
     suspend fun updateSettings(transform: (YasminSettings) -> YasminSettings) {
         context.yasminDataStore.edit { prefs ->
-            val current = YasminSettings(
-                assistantName = prefs[Keys.ASSISTANT_NAME] ?: "YASMIN",
-                personality = prefs[Keys.PERSONALITY]?.let { runCatching { PersonalityMode.valueOf(it) }.getOrNull() } ?: PersonalityMode.FRIENDLY,
-                language = prefs[Keys.LANGUAGE]?.let { runCatching { YasminLanguage.valueOf(it) }.getOrNull() } ?: YasminLanguage.HINGLISH,
-                responseStyle = prefs[Keys.RESPONSE_STYLE]?.let { runCatching { ResponseStyle.valueOf(it) }.getOrNull() } ?: ResponseStyle.BALANCED,
-                customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
-                activeProvider = prefs[Keys.ACTIVE_PROVIDER]?.let { runCatching { AiProviderType.valueOf(it) }.getOrNull() } ?: AiProviderType.GEMINI,
-                geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-4-hydrogen",
-                groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
-                elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
-                elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "EXAVITQu4vr4xnSDxMaL",
-                elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: "Sarah (Natural Female)",
-                speechSpeed = prefs[Keys.SPEECH_SPEED] ?: 1.0f,
-                voiceVolume = prefs[Keys.VOICE_VOLUME] ?: 1.0f,
-                listenOnAppOpen = prefs[Keys.LISTEN_ON_OPEN] ?: false,
-                wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
-                wakeWord = prefs[Keys.WAKE_WORD] ?: "YASMIN",
-                continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE] ?: false,
-                glowIntensity = prefs[Keys.GLOW_INTENSITY] ?: 0.85f,
-                autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false
-            )
-            val updated = transform(current)
+            val updated = transform(readSettings(prefs))
+            prefs[Keys.USER_NAME] = updated.userName.trim().ifEmpty { "Boss" }
             prefs[Keys.ASSISTANT_NAME] = updated.assistantName.trim().ifEmpty { "YASMIN" }
             prefs[Keys.PERSONALITY] = updated.personality.name
             prefs[Keys.LANGUAGE] = updated.language.name
@@ -101,6 +95,8 @@ class SettingsManager(private val context: Context) {
             prefs[Keys.ACTIVE_PROVIDER] = updated.activeProvider.name
             prefs[Keys.GEMINI_MODEL] = updated.geminiModel
             prefs[Keys.GROQ_MODEL] = updated.groqModel
+            prefs[Keys.SELECTED_VOICE] = updated.selectedVoice.name
+            prefs[Keys.VOICE_MODEL] = updated.voiceModel
             prefs[Keys.ELEVENLABS_ENABLED] = updated.elevenLabsEnabled
             prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId
             prefs[Keys.ELEVENLABS_VOICE_NAME] = updated.elevenLabsVoiceName
@@ -112,6 +108,10 @@ class SettingsManager(private val context: Context) {
             prefs[Keys.CONTINUOUS_VOICE] = updated.continuousVoiceMode
             prefs[Keys.GLOW_INTENSITY] = updated.glowIntensity.coerceIn(0.2f, 1.0f)
             prefs[Keys.AUTO_SPEAK_REPLIES] = updated.autoSpeakReplies
+            prefs[Keys.ORB_STYLE] = updated.orbStyle.name
+            prefs[Keys.HOME_CHARACTER] = updated.homeCharacter.name
+            prefs[Keys.THEME_MODE] = updated.themeMode.name
+            prefs[Keys.REDUCE_MOTION] = updated.reduceMotion
         }
     }
 

@@ -16,6 +16,7 @@ import com.example.core.MemoryCategory
 import com.example.core.PlannedAction
 import com.example.core.ProviderConnectionStatus
 import com.example.core.ProviderHealth
+import com.example.core.VoicePreset
 import com.example.core.YasminSettings
 import com.example.data.ConversationEntity
 import com.example.data.MemoryEntity
@@ -51,15 +52,15 @@ data class ChatUiState(
 data class ProvidersHealthState(
     val gemini: ProviderHealth = ProviderHealth(
         ProviderConnectionStatus.READY,
-        "Firebase AI Logic ready (no API key needed)"
+        "Built-in Gemini AI ready (or add your own Gemini API key)"
     ),
     val groq: ProviderHealth = ProviderHealth(
         ProviderConnectionStatus.DISCONNECTED,
-        "Add a Groq API key to enable multi-key fast chat"
+        "Add comma-separated Groq API keys for fast chat"
     ),
     val elevenLabs: ProviderHealth = ProviderHealth(
         ProviderConnectionStatus.DISCONNECTED,
-        "Optional — Android TTS fallback active"
+        "Optional — 14 built-in voices active"
     ),
     val isTestingGemini: Boolean = false,
     val isTestingGroq: Boolean = false,
@@ -90,6 +91,7 @@ class YasminViewModel(
     val avatarSnapshot: StateFlow<AvatarSnapshot> = container.avatarManager.snapshot
     val voiceState: StateFlow<VoiceUiSnapshot> = container.voiceManager.state
     val broadcastRoomState: StateFlow<BroadcastRoomState> = container.broadcastRoomManager.roomState
+    val geminiApiKey: StateFlow<String> = container.securityManager.geminiApiKey
     val groqKeys: StateFlow<List<String>> = container.securityManager.groqKeys
     val elevenLabsKey: StateFlow<String> = container.securityManager.elevenLabsKey
     val activeGroqKeyIndex: StateFlow<Int> = container.groqManager.activeKeyIndex
@@ -115,7 +117,6 @@ class YasminViewModel(
 
     init {
         viewModelScope.launch {
-            // Auto-select latest conversation if any exist
             conversations.collect { list ->
                 if (_activeConversationId.value == null && list.isNotEmpty()) {
                     _activeConversationId.value = list.first().id
@@ -127,18 +128,24 @@ class YasminViewModel(
     }
 
     private fun refreshInitialProviderStatuses() {
+        val hasCustomGemini = container.securityManager.geminiApiKey.value.isNotBlank()
         val hasGroq = container.securityManager.groqKeys.value.isNotEmpty()
         val hasEleven = container.securityManager.elevenLabsKey.value.isNotBlank()
         _providersHealth.value = _providersHealth.value.copy(
+            gemini = if (hasCustomGemini) {
+                ProviderHealth(ProviderConnectionStatus.READY, "Your encrypted Gemini API key saved + built-in fallback")
+            } else {
+                ProviderHealth(ProviderConnectionStatus.READY, "Built-in Gemini AI ready (optional key can be added)")
+            },
             groq = if (hasGroq) {
-                ProviderHealth(ProviderConnectionStatus.READY, "${container.securityManager.groqKeys.value.size} encrypted key(s) saved")
+                ProviderHealth(ProviderConnectionStatus.READY, "${container.securityManager.groqKeys.value.size} encrypted key(s) ready")
             } else {
                 ProviderHealth(ProviderConnectionStatus.DISCONNECTED, "No Groq key saved")
             },
             elevenLabs = if (hasEleven) {
-                ProviderHealth(ProviderConnectionStatus.READY, "Encrypted key saved")
+                ProviderHealth(ProviderConnectionStatus.READY, "Encrypted ElevenLabs key ready")
             } else {
-                ProviderHealth(ProviderConnectionStatus.DISCONNECTED, "Using Android TTS fallback")
+                ProviderHealth(ProviderConnectionStatus.DISCONNECTED, "Optional — 14 built-in voices active")
             }
         )
     }
@@ -190,7 +197,11 @@ class YasminViewModel(
         _chatState.value = _chatState.value.copy(errorBanner = null, statusBanner = null)
     }
 
-    fun sendPrompt(rawText: String, speakAfterReply: Boolean = false) {
+    fun sendPrompt(
+        rawText: String,
+        speakAfterReply: Boolean = false,
+        liveVoiceMode: Boolean = false
+    ) {
         val text = rawText.trim()
         val attachedUri = _chatState.value.attachedImageUri
         if (text.isEmpty() && attachedUri == null) return
@@ -231,6 +242,14 @@ class YasminViewModel(
                 streamingReply = ""
             )
 
+            // Instant streaming TTS: starts talking on the very first sentence/clause!
+            val useInstantStreamingSpeech = liveVoiceMode && !currentSettings.elevenLabsEnabled
+            val speechBuffer = StringBuilder()
+            var spokenFirstClause = false
+            if (useInstantStreamingSpeech) {
+                container.voiceManager.beginStreamingSpeech(currentSettings)
+            }
+
             try {
                 val bitmap = attachedUri?.let { loadScaledBitmap(it) }
                 val result = container.aiBrainManager.generateReply(
@@ -238,10 +257,35 @@ class YasminViewModel(
                     settings = currentSettings,
                     historyMessages = existingMessages,
                     attachedImage = bitmap,
+                    liveVoiceMode = liveVoiceMode,
+                    onDelta = { delta ->
+                        if (useInstantStreamingSpeech) {
+                            speechBuffer.append(delta)
+                            val chunkToSpeak = extractSpeakableClause(
+                                buffer = speechBuffer,
+                                isFirstClause = !spokenFirstClause
+                            )
+                            if (chunkToSpeak != null) {
+                                spokenFirstClause = true
+                                container.voiceManager.enqueueStreamingSentence(chunkToSpeak)
+                            }
+                        }
+                    },
                     onStreamChunk = { partial ->
-                        _chatState.value = _chatState.value.copy(streamingReply = partial)
+                        _chatState.value = _chatState.value.copy(
+                            streamingReply = partial,
+                            lastVoiceReply = if (liveVoiceMode) partial else _chatState.value.lastVoiceReply
+                        )
                     }
                 )
+
+                if (useInstantStreamingSpeech) {
+                    val tail = speechBuffer.toString().trim()
+                    if (tail.isNotEmpty()) {
+                        container.voiceManager.enqueueStreamingSentence(tail)
+                    }
+                    container.voiceManager.finishStreamingSpeech()
+                }
 
                 container.memoryManager.appendMessage(
                     conversationId = convId,
@@ -257,21 +301,24 @@ class YasminViewModel(
                     lastVoiceReply = result.replyText
                 )
 
-                if (speakAfterReply || currentSettings.autoSpeakReplies) {
+                if (!useInstantStreamingSpeech && (speakAfterReply || liveVoiceMode || currentSettings.autoSpeakReplies)) {
                     container.voiceManager.speak(result.replyText, currentSettings)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI generation timed out", e)
+                if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
                     errorBanner = "Response timed out. Please try again."
                 )
             } catch (e: CancellationException) {
+                if (useInstantStreamingSpeech) container.voiceManager.stopSpeaking(preserveLiveSession = false)
                 _chatState.value = _chatState.value.copy(isGenerating = false, streamingReply = "")
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI generation failed", e)
+                if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
@@ -279,6 +326,29 @@ class YasminViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * Extracts the earliest complete sentence (or first natural comma clause >= 38 chars)
+     * so TTS begins talking immediately without waiting for the full LLM response.
+     */
+    private fun extractSpeakableClause(buffer: StringBuilder, isFirstClause: Boolean): String? {
+        val text = buffer.toString()
+        val endIdx = text.indexOfFirst { it == '.' || it == '!' || it == '?' || it == '।' || it == '\n' }
+        if (endIdx >= 8) {
+            val clause = text.substring(0, endIdx + 1).trim()
+            buffer.delete(0, endIdx + 1)
+            return clause
+        }
+        if (isFirstClause && text.length >= 38) {
+            val commaIdx = text.indexOfFirst { it == ',' || it == ';' || it == ':' }
+            if (commaIdx >= 16) {
+                val clause = text.substring(0, commaIdx + 1).trim()
+                buffer.delete(0, commaIdx + 1)
+                return clause
+            }
+        }
+        return null
     }
 
     fun regenerateLastReply() {
@@ -337,18 +407,22 @@ class YasminViewModel(
         }
     }
 
-    // Voice & Avatar Controls
-    fun startVoiceCapture(wakeWordOnly: Boolean = false) {
+    // Live Instant Voice & Avatar Controls
+    fun startVoiceCapture(wakeWordOnly: Boolean = false, liveSession: Boolean = true) {
+        activeGenerationJob?.cancel()
         container.voiceManager.startListening(
             settings = settings.value,
-            wakeWordOnly = wakeWordOnly
+            wakeWordOnly = wakeWordOnly,
+            liveSession = liveSession
         ) { spokenText ->
-            sendPrompt(spokenText, speakAfterReply = true)
+            sendPrompt(spokenText, speakAfterReply = true, liveVoiceMode = true)
         }
     }
 
     fun stopVoiceCapture() {
+        activeGenerationJob?.cancel()
         container.voiceManager.stopListening()
+        container.voiceManager.stopSpeaking(preserveLiveSession = false)
         YasminVoiceForegroundService.stop(container.appContext)
     }
 
@@ -356,7 +430,7 @@ class YasminViewModel(
         updateSettings { it.copy(wakeWordEnabled = enabled) }
         if (enabled) {
             YasminVoiceForegroundService.start(container.appContext)
-            startVoiceCapture(wakeWordOnly = true)
+            startVoiceCapture(wakeWordOnly = true, liveSession = false)
         } else {
             YasminVoiceForegroundService.stop(container.appContext)
             container.voiceManager.stopListening()
@@ -368,7 +442,7 @@ class YasminViewModel(
     }
 
     fun stopSpeaking() {
-        container.voiceManager.stopSpeaking()
+        container.voiceManager.stopSpeaking(preserveLiveSession = false)
     }
 
     fun setAvatarState(state: AvatarState) {
@@ -379,11 +453,27 @@ class YasminViewModel(
         container.avatarManager.markWebGlReady(ready)
     }
 
-    // Settings & Provider Management
+    // Settings & Encrypted API Keys Management
     fun updateSettings(transform: (YasminSettings) -> YasminSettings) {
         viewModelScope.launch {
             container.settingsManager.updateSettings(transform)
         }
+    }
+
+    fun saveGeminiKey(key: String) {
+        container.securityManager.saveGeminiKey(key)
+        refreshInitialProviderStatuses()
+    }
+
+    fun deleteGeminiKey() {
+        container.securityManager.deleteGeminiKey()
+        refreshInitialProviderStatuses()
+    }
+
+    fun saveGroqKeysCommaSeparated(raw: String): Int {
+        val count = container.securityManager.saveGroqKeysCommaSeparated(raw)
+        refreshInitialProviderStatuses()
+        return count
     }
 
     fun addGroqKey(key: String) {
@@ -450,14 +540,12 @@ class YasminViewModel(
         }
     }
 
+    fun previewVoicePreset(preset: VoicePreset) {
+        container.voiceManager.previewVoicePreset(preset, settings.value)
+    }
+
     fun previewVoice() {
-        val name = settings.value.assistantName
-        val sample = when (settings.value.language) {
-            com.example.core.YasminLanguage.HINDI -> "नमस्ते! मैं $name हूँ, आपकी पर्सनल एआई असिस्टेंट।"
-            com.example.core.YasminLanguage.ENGLISH -> "Hello! I am $name, your personal AI operating assistant."
-            else -> "Namaste! Main $name hoon, aapki personal AI assistant. Bataiye aaj kya help karoon?"
-        }
-        container.voiceManager.speak(sample, settings.value)
+        previewVoicePreset(settings.value.selectedVoice)
     }
 
     // Memory CRUD & Export
@@ -495,7 +583,7 @@ class YasminViewModel(
             roomCode = roomCode,
             serverUrl = serverUrl,
             token = token,
-            displayName = settings.value.assistantName
+            displayName = settings.value.userName.ifBlank { settings.value.assistantName }
         )
     }
     fun leaveBroadcastRoom() = container.broadcastRoomManager.leaveRoom()
@@ -513,7 +601,7 @@ class YasminViewModel(
         }
     }
 
-    private suspend fun loadScaledBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun loadScaledBitmap(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = container.appContext.contentResolver
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

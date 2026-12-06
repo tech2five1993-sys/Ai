@@ -128,6 +128,42 @@ fun StatusPill(
     }
 }
 
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    glowAlpha: Float = 0.55f,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    YasminGlowCard(
+        modifier = modifier,
+        glowAlpha = glowAlpha,
+        onClick = onClick,
+        content = content
+    )
+}
+
+@Composable
+fun GlowStatusChip(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.5f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+        )
+    }
+}
+
 /**
  * Signature LiaNova futuristic animated neural plasma orb driven by AvatarState & live audio RMS.
  */
