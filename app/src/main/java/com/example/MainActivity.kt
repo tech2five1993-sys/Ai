@@ -122,9 +122,15 @@ private val RailTabs = listOf(
 @Composable
 fun MainAppStructure(viewModel: YasminViewModel) {
     var currentDestination by rememberSaveable { mutableStateOf(YasminDestination.HOME) }
+    var diagnosticsTrigger by rememberSaveable { mutableStateOf(0) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+
+    fun openDiagnostics() {
+        diagnosticsTrigger += 1
+        currentDestination = YasminDestination.SETTINGS
+    }
 
     BackHandler(enabled = currentDestination != YasminDestination.HOME) {
         currentDestination = YasminDestination.HOME
@@ -184,6 +190,8 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                         DestinationHost(
                             destination = currentDestination,
                             viewModel = viewModel,
+                            diagnosticsTrigger = diagnosticsTrigger,
+                            onOpenDiagnostics = { openDiagnostics() },
                             onNavigate = { currentDestination = it }
                         )
                     }
@@ -202,6 +210,8 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                     DestinationHost(
                         destination = currentDestination,
                         viewModel = viewModel,
+                        diagnosticsTrigger = diagnosticsTrigger,
+                        onOpenDiagnostics = { openDiagnostics() },
                         onNavigate = { currentDestination = it }
                     )
 
@@ -360,6 +370,8 @@ private fun CapsuleNavItem(
 private fun DestinationHost(
     destination: YasminDestination,
     viewModel: YasminViewModel,
+    diagnosticsTrigger: Int,
+    onOpenDiagnostics: () -> Unit,
     onNavigate: (YasminDestination) -> Unit
 ) {
     when (destination) {
@@ -373,7 +385,8 @@ private fun DestinationHost(
         )
         YasminDestination.LIVE_ORB -> LiveTalkScreen(
             viewModel = viewModel,
-            onClose = { onNavigate(YasminDestination.HOME) }
+            onClose = { onNavigate(YasminDestination.HOME) },
+            onOpenDiagnostics = onOpenDiagnostics
         )
         YasminDestination.HISTORY -> HistoryScreen(
             viewModel = viewModel,
@@ -381,7 +394,8 @@ private fun DestinationHost(
         )
         YasminDestination.SETTINGS -> SettingsScreen(
             viewModel = viewModel,
-            onNavigateRoot = onNavigate
+            onNavigateRoot = onNavigate,
+            openDiagnosticsTrigger = diagnosticsTrigger
         )
         YasminDestination.FORGE -> ForgeScreen(
             viewModel = viewModel,

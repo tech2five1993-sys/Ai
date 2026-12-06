@@ -13,6 +13,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.avatar.AvatarManager
 import com.example.core.AvatarState
+import com.example.core.DiagnosticCategory
+import com.example.core.DiagnosticsLogger
 import com.example.core.VoicePreset
 import com.example.core.YasminLanguage
 import com.example.core.YasminSettings
@@ -36,10 +38,11 @@ data class VoiceUiSnapshot(
     val isSpeaking: Boolean = false,
     val isWakeWordWaiting: Boolean = false,
     val isLiveSessionActive: Boolean = false,
+    val isDirectAudioMode: Boolean = true,
     val audioLevel: Float = 0f,
     val partialTranscript: String = "",
     val lastFinalTranscript: String = "",
-    val activeVoiceEngine: String = "Gemini Fast Voice",
+    val activeVoiceEngine: String = "Gemini 3.8 Live",
     val statusText: String = "Tap the mic to talk live",
     val lastError: String? = null
 )
@@ -55,15 +58,18 @@ class VoiceManager(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val liveAudioRecorder = LiveAudioRecorder(context)
 
     private val _state = MutableStateFlow(VoiceUiSnapshot())
     val state: StateFlow<VoiceUiSnapshot> = _state.asStateFlow()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    @Volatile var ttsReady = false
+        private set
     private var androidTtsLipJob: Job? = null
     private var onFinalUtteranceCallback: ((String) -> Unit)? = null
+    private var onLiveAudioCallback: ((ByteArray) -> Unit)? = null
     private var activeSettings: YasminSettings = YasminSettings()
 
     // Streaming sentence TTS tracking for instant zero-wait voice replies
@@ -79,6 +85,8 @@ class VoiceManager(
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
+                DiagnosticsLogger.updateHealth { it.copy(ttsReady = true) }
+                DiagnosticsLogger.logSuccess(DiagnosticCategory.TTS, "Speaker / TTS Ready", "Android TextToSpeech initialized")
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         mainHandler.post {
@@ -109,6 +117,13 @@ class VoiceManager(
                 })
             } else {
                 Log.e(TAG, "Android TextToSpeech initialization failed: $status")
+                DiagnosticsLogger.updateHealth { it.copy(ttsReady = false) }
+                DiagnosticsLogger.logError(
+                    DiagnosticCategory.TTS,
+                    "TTS Engine Failed ($status)",
+                    "Android TextToSpeech could not start.",
+                    "Phone Settings -> General Management -> Text-to-speech mein Google Speech Services select karein."
+                )
             }
         }
     }
@@ -139,20 +154,103 @@ class VoiceManager(
         avatarManager.updateLipSync(0f)
         avatarManager.setState(AvatarState.IDLE, "Standing by")
 
-        if (keepListening && onFinalUtteranceCallback != null) {
+        if (keepListening) {
             mainHandler.postDelayed({
                 if (_state.value.isLiveSessionActive && !_state.value.isListening && !_state.value.isSpeaking) {
-                    startListening(
-                        settings = activeSettings,
-                        wakeWordOnly = false,
-                        liveSession = true,
-                        onResult = onFinalUtteranceCallback!!
-                    )
+                    val audioCb = onLiveAudioCallback
+                    val textCb = onFinalUtteranceCallback
+                    if (audioCb != null) {
+                        startDirectLiveAudioListening(activeSettings, onAudioCaptured = audioCb)
+                    } else if (textCb != null) {
+                        startListening(activeSettings, wakeWordOnly = false, liveSession = true, onResult = textCb)
+                    }
                 }
-            }, 260)
+            }, 280)
         }
     }
 
+    /**
+     * PRIMARY LIVE VOICE CAPTURE (Bulletproof on Samsung S24 Ultra & Android 14+):
+     * Records direct hardware mic WAV audio with automatic VAD and streams to Gemini 3.8 Live.
+     * Eliminates SpeechRecognizer Error 11 completely!
+     */
+    fun startDirectLiveAudioListening(
+        settings: YasminSettings,
+        onAudioCaptured: (ByteArray) -> Unit
+    ) {
+        activeSettings = settings
+        onLiveAudioCallback = onAudioCaptured
+
+        // If already recording, tapping mic sends what you just said immediately!
+        if (liveAudioRecorder.isRecording()) {
+            liveAudioRecorder.finishAndSend()
+            return
+        }
+
+        // Instant barge-in: stop speaking immediately
+        stopSpeaking(preserveLiveSession = true)
+        runCatching { speechRecognizer?.cancel() }
+
+        liveAudioRecorder.startCapture(
+            scope = scope,
+            onReady = {
+                _state.value = _state.value.copy(
+                    isListening = true,
+                    isDirectAudioMode = true,
+                    isLiveSessionActive = true,
+                    partialTranscript = "",
+                    lastError = null,
+                    statusText = "Listening (Gemini 3.8 Live)..."
+                )
+                avatarManager.setState(AvatarState.LISTENING, "Listening...")
+            },
+            onAmplitude = { amp ->
+                _state.value = _state.value.copy(audioLevel = amp)
+            },
+            onSpeechStarted = {
+                _state.value = _state.value.copy(statusText = "Hearing you... tap mic when done or pause")
+            },
+            onAudioCaptured = { wavBytes ->
+                _state.value = _state.value.copy(
+                    isListening = false,
+                    audioLevel = 0f,
+                    statusText = "Gemini 3.8 Live replying..."
+                )
+                avatarManager.setState(AvatarState.THINKING, "Replying...")
+                onAudioCaptured(wavBytes)
+            },
+            onNoSpeech = {
+                _state.value = _state.value.copy(
+                    isListening = false,
+                    audioLevel = 0f,
+                    statusText = "No voice heard — tap mic to speak"
+                )
+                avatarManager.setState(AvatarState.IDLE, "Standing by")
+                if (_state.value.isLiveSessionActive && settings.continuousVoiceMode) {
+                    mainHandler.postDelayed({
+                        if (_state.value.isLiveSessionActive && !_state.value.isListening && !_state.value.isSpeaking) {
+                            startDirectLiveAudioListening(settings, onAudioCaptured)
+                        }
+                    }, 600)
+                }
+            },
+            onError = { errMsg ->
+                _state.value = _state.value.copy(
+                    isListening = false,
+                    isLiveSessionActive = false,
+                    audioLevel = 0f,
+                    lastError = errMsg,
+                    statusText = errMsg
+                )
+                avatarManager.setState(AvatarState.ERROR, "Mic error")
+            }
+        )
+    }
+
+    /**
+     * Secondary Android SpeechRecognizer path (used for Wake-Word detection).
+     * Includes full Error 11/12/13 diagnostics and clean auto-recovery.
+     */
     fun startListening(
         settings: YasminSettings,
         wakeWordOnly: Boolean = false,
@@ -162,18 +260,18 @@ class VoiceManager(
         activeSettings = settings
         onFinalUtteranceCallback = onResult
 
-        // Instant barge-in: stop speaking immediately when user starts talking
         stopSpeaking(preserveLiveSession = liveSession)
+        liveAudioRecorder.cancel()
 
         mainHandler.post {
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                val msg = "Device Speech service unavailable — using Gemini 3.8 Direct Mic instead."
+                DiagnosticsLogger.logWarning(DiagnosticCategory.VOICE, "SpeechRecognizer Unavailable", msg)
                 _state.value = _state.value.copy(
                     isListening = false,
-                    isLiveSessionActive = false,
-                    lastError = "Speech recognition service is not available on this device.",
-                    statusText = "Speech recognition unavailable"
+                    lastError = msg,
+                    statusText = msg
                 )
-                avatarManager.setState(AvatarState.ERROR, "Mic unavailable")
                 return@post
             }
 
@@ -183,6 +281,7 @@ class VoiceManager(
                     override fun onReadyForSpeech(params: Bundle?) {
                         _state.value = _state.value.copy(
                             isListening = true,
+                            isDirectAudioMode = false,
                             isWakeWordWaiting = wakeWordOnly,
                             isLiveSessionActive = liveSession,
                             partialTranscript = "",
@@ -216,30 +315,36 @@ class VoiceManager(
                         val msg = mapSpeechError(error)
                         val isSilentTimeout = error == SpeechRecognizer.ERROR_NO_MATCH ||
                             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+
+                        if (!isSilentTimeout) {
+                            DiagnosticsLogger.logError(
+                                DiagnosticCategory.VOICE,
+                                "SpeechRecognizer Error ($error)",
+                                msg,
+                                if (error == 11) {
+                                    "Samsung/Google Speech server disconnect hua tha. Live Talk ab Direct Mic + Gemini 3.8 Live Audio use karta hai jisme Error 11 nahi aata!"
+                                } else {
+                                    "Internet aur Google Speech Services check karein, ya Live Orb dabakar Direct Mic use karein."
+                                }
+                            )
+                        }
+
                         _state.value = _state.value.copy(
                             isListening = false,
                             audioLevel = 0f,
-                            lastError = if (isSilentTimeout && (wakeWordOnly || _state.value.isLiveSessionActive)) null else msg,
-                            statusText = if (wakeWordOnly) "Waiting for \"${settings.wakeWord}\"..."
-                            else if (_state.value.isLiveSessionActive && isSilentTimeout) "Listening..."
-                            else msg
+                            lastError = if (isSilentTimeout && wakeWordOnly) null else msg,
+                            statusText = if (wakeWordOnly) "Waiting for \"${settings.wakeWord}\"..." else msg
                         )
                         avatarManager.setState(
-                            if (wakeWordOnly || _state.value.isLiveSessionActive) AvatarState.IDLE else AvatarState.CONFUSED,
+                            if (wakeWordOnly) AvatarState.IDLE else AvatarState.CONFUSED,
                             if (wakeWordOnly) "Waiting" else "Ready"
                         )
-                        if (wakeWordOnly && _state.value.isWakeWordWaiting) {
+                        if (wakeWordOnly && _state.value.isWakeWordWaiting && error != 11) {
                             mainHandler.postDelayed({
                                 if (_state.value.isWakeWordWaiting) {
                                     startListening(settings, wakeWordOnly = true, liveSession = false, onResult = onResult)
                                 }
-                            }, 650)
-                        } else if (_state.value.isLiveSessionActive && settings.continuousVoiceMode && isSilentTimeout) {
-                            mainHandler.postDelayed({
-                                if (_state.value.isLiveSessionActive && !_state.value.isListening && !_state.value.isSpeaking) {
-                                    startListening(settings, wakeWordOnly = false, liveSession = true, onResult = onResult)
-                                }
-                            }, 500)
+                            }, 700)
                         }
                     }
 
@@ -269,14 +374,19 @@ class VoiceManager(
                                 if (stripped.isNotEmpty()) {
                                     onResult(stripped)
                                 } else {
-                                    startListening(settings, wakeWordOnly = false, liveSession = true, onResult = onResult)
+                                    val audioCb = onLiveAudioCallback
+                                    if (audioCb != null) {
+                                        startDirectLiveAudioListening(settings, audioCb)
+                                    } else {
+                                        startListening(settings, wakeWordOnly = false, liveSession = true, onResult = onResult)
+                                    }
                                 }
                             } else if (_state.value.isWakeWordWaiting) {
                                 mainHandler.postDelayed({
                                     if (_state.value.isWakeWordWaiting) {
                                         startListening(settings, wakeWordOnly = true, liveSession = false, onResult = onResult)
                                     }
-                                }, 450)
+                                }, 500)
                             }
                             return
                         }
@@ -307,13 +417,11 @@ class VoiceManager(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.language.speechLocale)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                // Snappier end-of-speech silence detection so responses trigger immediately
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
             }
             runCatching { speechRecognizer?.startListening(intent) }
                 .onFailure { e ->
                     Log.e(TAG, "Failed to start SpeechRecognizer", e)
+                    DiagnosticsLogger.logError(DiagnosticCategory.VOICE, "SpeechRecognizer Start Failed", e.localizedMessage ?: "Unknown")
                     _state.value = _state.value.copy(
                         isListening = false,
                         isLiveSessionActive = false,
@@ -324,6 +432,7 @@ class VoiceManager(
     }
 
     fun stopListening() {
+        liveAudioRecorder.cancel()
         mainHandler.post {
             _state.value = _state.value.copy(
                 isListening = false,
@@ -340,10 +449,6 @@ class VoiceManager(
         }
     }
 
-    /**
-     * Begins an ultra-low-latency streaming speech session so sentences are spoken out loud
-     * as soon as the first clause arrives from Gemini.
-     */
     fun beginStreamingSpeech(settings: YasminSettings) {
         activeSettings = settings
         stopSpeaking(preserveLiveSession = _state.value.isLiveSessionActive)
@@ -417,7 +522,12 @@ class VoiceManager(
                 )
 
                 if (result.isFailure) {
-                    Log.w(TAG, "ElevenLabs failed; falling back to Android TTS", result.exceptionOrNull())
+                    DiagnosticsLogger.logWarning(
+                        DiagnosticCategory.TTS,
+                        "ElevenLabs Fallback",
+                        result.exceptionOrNull()?.localizedMessage ?: "ElevenLabs error",
+                        "Android TTS par auto-switch ho gaya."
+                    )
                     speakWithAndroidTts(cleanText, settings, settings.selectedVoice)
                 }
             }
@@ -442,10 +552,14 @@ class VoiceManager(
 
     private fun speakWithAndroidTts(text: String, settings: YasminSettings, preset: VoicePreset) {
         if (!ttsReady || tts == null) {
-            _state.value = _state.value.copy(
-                isSpeaking = false,
-                lastError = "Android Text-to-Speech engine is still initializing."
+            val msg = "Speaker (Text-to-Speech) engine is not ready yet."
+            DiagnosticsLogger.logError(
+                DiagnosticCategory.TTS,
+                "TTS Not Ready",
+                msg,
+                "Phone Settings -> Text-to-speech mein Google Speech Services enable karein."
             )
+            _state.value = _state.value.copy(isSpeaking = false, lastError = msg)
             avatarManager.setState(AvatarState.IDLE, "Standing by")
             return
         }
@@ -495,6 +609,9 @@ class VoiceManager(
         SpeechRecognizer.ERROR_NO_MATCH -> "No speech matched — try speaking closer"
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy"
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected"
+        11 -> "Speech server disconnected (11) — switching to Direct Live Mic"
+        12 -> "Language not supported (12)"
+        13 -> "Language pack unavailable (13)"
         else -> "Speech recognition error ($code)"
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
@@ -30,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,7 +54,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.AvatarState
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.GlowStatusChip
 import com.example.ui.components.Yasmin3DAvatarView
@@ -65,19 +66,19 @@ import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.NeonRoseError
 import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.YasminViewModel
 
 /**
- * Full-screen Instant Live Voice Conversation powered by the 3D Talking Female Avatar
- * AND the user's selected Orb Style — zero-wait streaming speech + automatic hands-free turns.
+ * Full-screen Instant Live Voice Conversation powered by Direct Mic VAD + Gemini 3.8 Live
+ * with the 3D Talking Female Avatar AND the user's selected Orb Style.
  */
 @Composable
 fun LiveTalkScreen(
     viewModel: YasminViewModel,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -106,9 +107,9 @@ fun LiveTalkScreen(
             return
         }
         if (voiceState.isListening) {
+            // Tap mic again while speaking to immediately send recorded audio to Gemini 3.8 Live
             viewModel.stopVoiceCapture()
         } else {
-            // Instant barge-in if she is speaking, or start listening right away
             viewModel.startVoiceCapture(liveSession = true)
         }
     }
@@ -126,6 +127,8 @@ fun LiveTalkScreen(
         }
     }
 
+    val activeError = voiceState.lastError ?: chatState.errorBanner
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -134,12 +137,12 @@ fun LiveTalkScreen(
                     colors = listOf(Color(0xFF1D103B), ObsidianVoid, Color(0xFF07050C))
                 )
             )
-            .padding(bottom = 86.dp)
+            .padding(bottom = 114.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Top bar
@@ -149,13 +152,16 @@ fun LiveTalkScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 GlowStatusChip(
-                    text = if (voiceState.isListening) "LIVE · LISTENING"
-                    else if (voiceState.isSpeaking) "LIVE · SPEAKING"
-                    else if (chatState.isGenerating) "INSTANT REPLY..."
-                    else "LIVE VOICE READY",
+                    text = when {
+                        voiceState.isListening -> "LIVE · LISTENING"
+                        voiceState.isSpeaking -> "LIVE · SPEAKING"
+                        chatState.isGenerating -> "GEMINI 3.8 REPLY..."
+                        else -> "GEMINI 3.8 LIVE"
+                    },
                     color = when {
                         voiceState.isListening -> TelemetryCyan
                         voiceState.isSpeaking -> Color(0xFFD946EF)
+                        activeError != null -> NeonRoseError
                         else -> EmeraldOnline
                     }
                 )
@@ -186,7 +192,7 @@ fun LiveTalkScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             // Main Stage: Full Talking 3D Model OR Selected Animated Orb
             Box(
@@ -214,21 +220,21 @@ fun LiveTalkScreen(
                         state = avatarSnapshot.state,
                         audioLevel = voiceState.audioLevel,
                         reduceMotion = settings.reduceMotion,
-                        size = 250.dp,
+                        size = 240.dp,
                         modifier = Modifier.clickable { startOrInterruptLive() }
                     )
                 }
 
-                // Voice preset + personality indicator badge
+                // Voice preset + Gemini 3.8 Live badge
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 12.dp),
+                        .padding(top = 10.dp),
                     shape = RoundedCornerShape(999.dp),
                     color = ObsidianVoid.copy(alpha = 0.72f)
                 ) {
                     Text(
-                        text = "${settings.assistantName} · ${settings.selectedVoice.displayName} (${settings.personality.label})",
+                        text = "${settings.assistantName} · Gemini 3.8 Live · ${settings.selectedVoice.displayName}",
                         style = MaterialTheme.typography.labelMedium,
                         color = StarlightWhite,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -236,48 +242,66 @@ fun LiveTalkScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Live Subtitle Card (instant user transcript + YASMIN live reply)
+            // Live Subtitle Card (instant user cue + YASMIN live reply + Diagnostics button on error)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.5f), RoundedCornerShape(20.dp)),
+                    .border(
+                        1.dp,
+                        if (activeError != null) NeonRoseError.copy(alpha = 0.65f) else GlowingBorderColor.copy(alpha = 0.5f),
+                        RoundedCornerShape(20.dp)
+                    ),
                 shape = RoundedCornerShape(20.dp),
                 color = AmethystSurface
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val captionText = when {
-                        voiceState.partialTranscript.isNotBlank() -> "You: \"${voiceState.partialTranscript}\""
+                        activeError != null -> activeError
+                        voiceState.partialTranscript.isNotBlank() -> voiceState.partialTranscript
                         chatState.streamingReply.isNotBlank() -> chatState.streamingReply
                         chatState.lastVoiceReply.isNotBlank() -> chatState.lastVoiceReply
-                        voiceState.lastError != null -> voiceState.lastError!!
-                        else -> "Boliye ${settings.userName} — main turant sun kar jawab doongi!"
+                        else -> "Boliye ${settings.userName} — Gemini 3.8 Live sunne ke liye ready hai!"
                     }
                     Text(
                         text = captionText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (voiceState.lastError != null) NeonRoseError else StarlightWhite,
+                        color = if (activeError != null) NeonRoseError else StarlightWhite,
                         textAlign = TextAlign.Center,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (activeError != null) {
+                        OutlinedButton(
+                            onClick = onOpenDiagnostics,
+                            modifier = Modifier.testTag("live_open_diagnostics_btn")
+                        ) {
+                            Icon(
+                                Icons.Filled.BugReport,
+                                contentDescription = null,
+                                tint = NeonRoseError,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Problem Dekhein & Fix Karein", color = StarlightWhite)
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Bottom Live Controls Row
+            // Bottom Live Controls Row with generous clearance above bottom navigation Orb
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                // Hands-free Continuous toggle
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Switch(
                         checked = settings.continuousVoiceMode,
@@ -288,10 +312,10 @@ fun LiveTalkScreen(
                     Text("Auto Listen", style = MaterialTheme.typography.labelSmall, color = MistLavender)
                 }
 
-                // Giant Instant Talk / Interrupt Button
+                // Instant Talk / Send Button
                 Box(
                     modifier = Modifier
-                        .size(74.dp)
+                        .size(66.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
@@ -302,20 +326,19 @@ fun LiveTalkScreen(
                                 }
                             )
                         )
-                        .border(2.dp, StarlightWhite.copy(alpha = 0.5f), CircleShape)
+                        .border(2.dp, StarlightWhite.copy(alpha = 0.55f), CircleShape)
                         .clickable { startOrInterruptLive() }
                         .testTag("live_talk_primary_mic"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (voiceState.isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                        contentDescription = if (voiceState.isListening) "Stop listening" else "Talk now",
+                        contentDescription = if (voiceState.isListening) "Stop listening and send" else "Talk now",
                         tint = StarlightWhite,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                 }
 
-                // Stop All Button
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
                         onClick = { viewModel.stopVoiceCapture() },

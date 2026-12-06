@@ -1,7 +1,10 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -12,6 +15,8 @@ import com.example.automation.SystemPermissionStatus
 import com.example.avatar.AvatarSnapshot
 import com.example.core.AvatarState
 import com.example.core.BroadcastRoomState
+import com.example.core.DiagnosticCategory
+import com.example.core.DiagnosticsLogger
 import com.example.core.MemoryCategory
 import com.example.core.PlannedAction
 import com.example.core.ProviderConnectionStatus
@@ -52,7 +57,7 @@ data class ChatUiState(
 data class ProvidersHealthState(
     val gemini: ProviderHealth = ProviderHealth(
         ProviderConnectionStatus.READY,
-        "Built-in Gemini AI ready (or add your own Gemini API key)"
+        "Gemini 3.8 Live ready (or add your own Gemini API key)"
     ),
     val groq: ProviderHealth = ProviderHealth(
         ProviderConnectionStatus.DISCONNECTED,
@@ -133,9 +138,9 @@ class YasminViewModel(
         val hasEleven = container.securityManager.elevenLabsKey.value.isNotBlank()
         _providersHealth.value = _providersHealth.value.copy(
             gemini = if (hasCustomGemini) {
-                ProviderHealth(ProviderConnectionStatus.READY, "Your encrypted Gemini API key saved + built-in fallback")
+                ProviderHealth(ProviderConnectionStatus.READY, "Your encrypted Gemini API key saved · Gemini 3.8 Live ready")
             } else {
-                ProviderHealth(ProviderConnectionStatus.READY, "Built-in Gemini AI ready (optional key can be added)")
+                ProviderHealth(ProviderConnectionStatus.READY, "Built-in Gemini 3.8 Live ready (or paste your key below)")
             },
             groq = if (hasGroq) {
                 ProviderHealth(ProviderConnectionStatus.READY, "${container.securityManager.groqKeys.value.size} encrypted key(s) ready")
@@ -151,7 +156,67 @@ class YasminViewModel(
     }
 
     fun refreshPermissions() {
-        _permissionStatus.value = container.automationManager.getPermissionStatus()
+        val status = container.automationManager.getPermissionStatus()
+        _permissionStatus.value = status
+        DiagnosticsLogger.updateHealth {
+            it.copy(micPermissionGranted = status.micGranted)
+        }
+    }
+
+    /**
+     * Runs a live end-to-end diagnostic check across Network, Mic permission,
+     * Gemini 3.8 Live AI, Speaker TTS, 3D Avatar WebGL, and Keystore Vault.
+     */
+    fun runFullSelfCheck() {
+        viewModelScope.launch {
+            DiagnosticsLogger.updateHealth { it.copy(isChecking = true) }
+            val netOk = isInternetConnected()
+            val perms = container.automationManager.getPermissionStatus()
+            _permissionStatus.value = perms
+            val keystoreOk = container.securityManager.isKeystoreReady()
+            val ttsOk = container.voiceManager.ttsReady
+            val avatarOk = container.avatarManager.snapshot.value.isWebGlReady
+
+            DiagnosticsLogger.updateHealth {
+                it.copy(
+                    internetConnected = netOk,
+                    micPermissionGranted = perms.micGranted,
+                    keystoreReady = keystoreOk,
+                    ttsReady = ttsOk,
+                    avatarWebGlReady = avatarOk
+                )
+            }
+
+            if (!netOk) {
+                DiagnosticsLogger.logError(
+                    DiagnosticCategory.SYSTEM,
+                    "No Internet Connection",
+                    "Device appears offline.",
+                    "Wi-Fi ya Mobile Data ON karein, phir dobara try karein."
+                )
+            }
+
+            val geminiHealth = container.geminiManager.testConnection()
+            _providersHealth.value = _providersHealth.value.copy(gemini = geminiHealth)
+
+            DiagnosticsLogger.updateHealth {
+                it.copy(
+                    isChecking = false,
+                    lastCheckedAt = System.currentTimeMillis(),
+                    geminiReady = geminiHealth.status == ProviderConnectionStatus.READY,
+                    geminiSummary = geminiHealth.detail
+                )
+            }
+        }
+    }
+
+    private fun isInternetConnected(): Boolean {
+        return runCatching {
+            val cm = container.appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
     }
 
     fun startNewConversation() {
@@ -195,6 +260,111 @@ class YasminViewModel(
 
     fun dismissBanner() {
         _chatState.value = _chatState.value.copy(errorBanner = null, statusBanner = null)
+    }
+
+    /**
+     * Direct Gemini 3.8 Live Audio voice turn (bypasses SpeechRecognizer Error 11 completely).
+     */
+    fun sendLiveAudioPrompt(wavBytes: ByteArray) {
+        activeGenerationJob?.cancel()
+        activeGenerationJob = viewModelScope.launch {
+            val currentSettings = settings.value
+            val convId = _activeConversationId.value ?: container.memoryManager.createConversation(
+                title = "Live Voice Talk",
+                personality = currentSettings.personality.label
+            ).also {
+                _activeConversationId.value = it
+                _chatState.value = _chatState.value.copy(activeConversationId = it)
+            }
+
+            val existingMessages = container.memoryManager.getMessagesOnce(convId)
+            container.memoryManager.appendMessage(
+                conversationId = convId,
+                role = "user",
+                content = "[Voice message]"
+            )
+
+            _chatState.value = _chatState.value.copy(
+                isGenerating = true,
+                streamingReply = "",
+                errorBanner = null
+            )
+
+            val useInstantStreamingSpeech = !currentSettings.elevenLabsEnabled
+            val speechBuffer = StringBuilder()
+            var spokenFirstClause = false
+            if (useInstantStreamingSpeech) {
+                container.voiceManager.beginStreamingSpeech(currentSettings)
+            }
+
+            try {
+                val result = container.aiBrainManager.generateLiveAudioReply(
+                    wavAudioBytes = wavBytes,
+                    settings = currentSettings,
+                    historyMessages = existingMessages,
+                    onDelta = { delta ->
+                        if (useInstantStreamingSpeech) {
+                            speechBuffer.append(delta)
+                            val chunkToSpeak = extractSpeakableClause(speechBuffer, !spokenFirstClause)
+                            if (chunkToSpeak != null) {
+                                spokenFirstClause = true
+                                container.voiceManager.enqueueStreamingSentence(chunkToSpeak)
+                            }
+                        }
+                    },
+                    onStreamChunk = { partial ->
+                        _chatState.value = _chatState.value.copy(
+                            streamingReply = partial,
+                            lastVoiceReply = partial
+                        )
+                    }
+                )
+
+                if (useInstantStreamingSpeech) {
+                    val tail = speechBuffer.toString().trim()
+                    if (tail.isNotEmpty()) {
+                        container.voiceManager.enqueueStreamingSentence(tail)
+                    }
+                    container.voiceManager.finishStreamingSpeech()
+                }
+
+                container.memoryManager.appendMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = result.replyText,
+                    providerUsed = result.providerUsed
+                )
+
+                _chatState.value = _chatState.value.copy(
+                    isGenerating = false,
+                    streamingReply = "",
+                    lastVoiceReply = result.replyText
+                )
+
+                if (!useInstantStreamingSpeech) {
+                    container.voiceManager.speak(result.replyText, currentSettings)
+                }
+            } catch (e: TimeoutCancellationException) {
+                if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
+                _chatState.value = _chatState.value.copy(
+                    isGenerating = false,
+                    streamingReply = "",
+                    errorBanner = "Gemini 3.8 Live timed out. Check Settings -> Problem Diagnostics."
+                )
+            } catch (e: CancellationException) {
+                if (useInstantStreamingSpeech) container.voiceManager.stopSpeaking(preserveLiveSession = false)
+                _chatState.value = _chatState.value.copy(isGenerating = false, streamingReply = "")
+                throw e
+            } catch (e: Exception) {
+                if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
+                val msg = e.localizedMessage ?: "Gemini 3.8 Live connection failed."
+                _chatState.value = _chatState.value.copy(
+                    isGenerating = false,
+                    streamingReply = "",
+                    errorBanner = msg
+                )
+            }
+        }
     }
 
     fun sendPrompt(
@@ -242,7 +412,6 @@ class YasminViewModel(
                 streamingReply = ""
             )
 
-            // Instant streaming TTS: starts talking on the very first sentence/clause!
             val useInstantStreamingSpeech = liveVoiceMode && !currentSettings.elevenLabsEnabled
             val speechBuffer = StringBuilder()
             var spokenFirstClause = false
@@ -310,7 +479,7 @@ class YasminViewModel(
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
-                    errorBanner = "Response timed out. Please try again."
+                    errorBanner = "Response timed out. Check Settings -> Problem Diagnostics."
                 )
             } catch (e: CancellationException) {
                 if (useInstantStreamingSpeech) container.voiceManager.stopSpeaking(preserveLiveSession = false)
@@ -328,10 +497,6 @@ class YasminViewModel(
         }
     }
 
-    /**
-     * Extracts the earliest complete sentence (or first natural comma clause >= 38 chars)
-     * so TTS begins talking immediately without waiting for the full LLM response.
-     */
     private fun extractSpeakableClause(buffer: StringBuilder, isFirstClause: Boolean): String? {
         val text = buffer.toString()
         val endIdx = text.indexOfFirst { it == '.' || it == '!' || it == '?' || it == '।' || it == '\n' }
@@ -407,15 +572,23 @@ class YasminViewModel(
         }
     }
 
-    // Live Instant Voice & Avatar Controls
+    // Live Instant Voice (Defaults to Gemini 3.8 Live Direct Mic — zero SpeechRecognizer Error 11!)
     fun startVoiceCapture(wakeWordOnly: Boolean = false, liveSession: Boolean = true) {
         activeGenerationJob?.cancel()
-        container.voiceManager.startListening(
-            settings = settings.value,
-            wakeWordOnly = wakeWordOnly,
-            liveSession = liveSession
-        ) { spokenText ->
-            sendPrompt(spokenText, speakAfterReply = true, liveVoiceMode = true)
+        if (wakeWordOnly) {
+            container.voiceManager.startListening(
+                settings = settings.value,
+                wakeWordOnly = true,
+                liveSession = false
+            ) { spokenText ->
+                sendPrompt(spokenText, speakAfterReply = true, liveVoiceMode = true)
+            }
+        } else {
+            container.voiceManager.startDirectLiveAudioListening(
+                settings = settings.value
+            ) { wavBytes ->
+                sendLiveAudioPrompt(wavBytes)
+            }
         }
     }
 
@@ -451,6 +624,7 @@ class YasminViewModel(
 
     fun markForgeWebGlReady(ready: Boolean) {
         container.avatarManager.markWebGlReady(ready)
+        DiagnosticsLogger.updateHealth { it.copy(avatarWebGlReady = ready) }
     }
 
     // Settings & Encrypted API Keys Management
@@ -463,6 +637,7 @@ class YasminViewModel(
     fun saveGeminiKey(key: String) {
         container.securityManager.saveGeminiKey(key)
         refreshInitialProviderStatuses()
+        DiagnosticsLogger.logInfo(DiagnosticCategory.GEMINI, "Gemini API Key Updated", "Encrypted in Android Keystore")
     }
 
     fun deleteGeminiKey() {
@@ -473,6 +648,7 @@ class YasminViewModel(
     fun saveGroqKeysCommaSeparated(raw: String): Int {
         val count = container.securityManager.saveGroqKeysCommaSeparated(raw)
         refreshInitialProviderStatuses()
+        DiagnosticsLogger.logInfo(DiagnosticCategory.GROQ, "Groq Keys Saved", "$count key(s) encrypted in Keystore")
         return count
     }
 
@@ -515,6 +691,12 @@ class YasminViewModel(
                 gemini = result,
                 isTestingGemini = false
             )
+            DiagnosticsLogger.updateHealth {
+                it.copy(
+                    geminiReady = result.status == ProviderConnectionStatus.READY,
+                    geminiSummary = result.detail
+                )
+            }
         }
     }
 

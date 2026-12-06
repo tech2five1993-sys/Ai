@@ -34,7 +34,7 @@ class AIBrainManager(
         userQuery: String,
         liveVoiceMode: Boolean = false
     ): String {
-        val memoryContext = memoryManager.buildMemoryContextPrompt(userQuery)
+        val memoryContext = if (userQuery.isNotBlank()) memoryManager.buildMemoryContextPrompt(userQuery) else ""
         return buildString {
             appendLine("You are ${settings.assistantName}, a futuristic, expressive personal Android AI assistant.")
             appendLine("The user's name is ${settings.userName}. Address them naturally as ${settings.userName} when appropriate.")
@@ -42,7 +42,7 @@ class AIBrainManager(
             appendLine("Language (${settings.language.label}): ${settings.language.directive}")
             appendLine("Response Style (${settings.responseStyle.label}): ${settings.responseStyle.directive}")
             if (liveVoiceMode) {
-                appendLine("LIVE VOICE MODE: You are talking live out loud right now. Respond immediately in 1 to 3 short, natural, spoken sentences. Do NOT use markdown, asterisks, emojis, or bullet lists so speech starts smoothly and instantaneously.")
+                appendLine("LIVE VOICE MODE: You are talking live out loud right now using Gemini 3.8 Live. Respond immediately in 1 to 3 short, natural, spoken sentences. Do NOT use markdown, asterisks, emojis, or bullet lists so speech starts smoothly and instantaneously.")
             }
             if (settings.customInstructions.isNotBlank()) {
                 appendLine("User Custom Instructions: ${settings.customInstructions.trim()}")
@@ -52,6 +52,41 @@ class AIBrainManager(
                 appendLine()
                 appendLine(memoryContext)
             }
+        }
+    }
+
+    /**
+     * Direct Gemini 3.8 Live Audio turn: takes raw recorded WAV audio bytes directly from
+     * LiveAudioRecorder and streams YASMIN's instant spoken response.
+     */
+    suspend fun generateLiveAudioReply(
+        wavAudioBytes: ByteArray,
+        settings: YasminSettings,
+        historyMessages: List<MessageEntity>,
+        onDelta: ((String) -> Unit)? = null,
+        onStreamChunk: (String) -> Unit
+    ): BrainTurnResult {
+        avatarManager.setState(AvatarState.THINKING, "Listening & replying...")
+        val systemInstruction = buildSystemInstruction(settings, "", liveVoiceMode = true)
+        return try {
+            val (reply, providerUsed) = geminiManager.streamAudioLiveReply(
+                wavAudioBytes = wavAudioBytes,
+                systemInstruction = systemInstruction,
+                historyMessages = historyMessages,
+                onDelta = onDelta,
+                onChunk = onStreamChunk
+            )
+            BrainTurnResult(
+                replyText = reply,
+                providerUsed = providerUsed,
+                plannedAction = null
+            )
+        } catch (e: CancellationException) {
+            avatarManager.setState(AvatarState.IDLE, "Cancelled")
+            throw e
+        } catch (e: Exception) {
+            avatarManager.setState(AvatarState.ERROR, "Connection error")
+            throw e
         }
     }
 

@@ -56,11 +56,11 @@ class SettingsManager(private val context: Context) {
         customInstructions = prefs[Keys.CUSTOM_INSTRUCTIONS] ?: "",
         activeProvider = prefs[Keys.ACTIVE_PROVIDER]?.let { runCatching { AiProviderType.valueOf(it) }.getOrNull() }
             ?: AiProviderType.GEMINI,
-        geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-4-hydrogen",
+        geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-3.8-flash",
         groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
         selectedVoice = prefs[Keys.SELECTED_VOICE]?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
             ?: VoicePreset.KORE,
-        voiceModel = prefs[Keys.VOICE_MODEL] ?: "Gemini Fast Live Voice",
+        voiceModel = prefs[Keys.VOICE_MODEL] ?: "Gemini 3.8 Live (gemini-3.8-flash)",
         elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
         elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "EXAVITQu4vr4xnSDxMaL",
         elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: "Sarah (Natural Female)",

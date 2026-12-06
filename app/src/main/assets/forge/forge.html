@@ -49,29 +49,29 @@
 
   const CHARACTER_STYLES = {
     cyber: {
-      suit: 0x161129, suitEmissive: 0x240b46, hair: 0x1e1136, hairEmissive: 0x2e1065,
-      accent: 0xc084fc, accentEmissive: 0xa855f7, lip: 0xd97398, skin: 0xf4dcd1,
+      suit: 0x1a1333, suitEmissive: 0x2a0f54, hair: 0x1e1138, hairEmissive: 0x2b0f5e,
+      accent: 0xc084fc, accentEmissive: 0xa855f7, lip: 0xe06c96, skin: 0xf7dfd4,
       showTiara: true, showHeadphones: false, showBindi: false,
       bg: 'radial-gradient(circle at 50% 34%, #251346 0%, #0d0919 56%, #050409 100%)',
       hairHex: '#1e1038', outfitHex: '#1c1438', accentHex: '#c084fc'
     },
     dance: {
-      suit: 0x121014, suitEmissive: 0x3a2605, hair: 0x171219, hairEmissive: 0x2c1d0a,
-      accent: 0xfbbf24, accentEmissive: 0xf59e0b, lip: 0xe15b7c, skin: 0xf2d3c4,
+      suit: 0x161214, suitEmissive: 0x3a2605, hair: 0x1b1318, hairEmissive: 0x2e1e0a,
+      accent: 0xfbbf24, accentEmissive: 0xf59e0b, lip: 0xe2587a, skin: 0xf4d6c7,
       showTiara: true, showHeadphones: false, showBindi: false,
       bg: 'radial-gradient(circle at 50% 34%, #2e200a 0%, #110c14 58%, #050408 100%)',
       hairHex: '#191318', outfitHex: '#181410', accentHex: '#fbbf24'
     },
     casual: {
-      suit: 0x13283d, suitEmissive: 0x0b3a54, hair: 0x24172b, hairEmissive: 0x1d1a38,
-      accent: 0x38bdf8, accentEmissive: 0x0ea5e9, lip: 0xe8799f, skin: 0xf6dfd4,
+      suit: 0x142c44, suitEmissive: 0x0b3a54, hair: 0x23172e, hairEmissive: 0x1a1c3d,
+      accent: 0x38bdf8, accentEmissive: 0x0ea5e9, lip: 0xe8799f, skin: 0xf8e2d7,
       showTiara: false, showHeadphones: true, showBindi: false,
       bg: 'radial-gradient(circle at 50% 34%, #102b47 0%, #0a1020 58%, #05060c 100%)',
       hairHex: '#25182e', outfitHex: '#14304d', accentHex: '#38bdf8'
     },
     bridal: {
-      suit: 0x7f1028, suitEmissive: 0x4c0716, hair: 0x160d14, hairEmissive: 0x2b0a18,
-      accent: 0xfcd34d, accentEmissive: 0xd97706, lip: 0xdc2648, skin: 0xf1d0be,
+      suit: 0x85122b, suitEmissive: 0x4c0716, hair: 0x180d14, hairEmissive: 0x2b0a18,
+      accent: 0xfcd34d, accentEmissive: 0xd97706, lip: 0xdc2648, skin: 0xf3d3c2,
       showTiara: true, showHeadphones: false, showBindi: true,
       bg: 'radial-gradient(circle at 50% 34%, #420f1e 0%, #160914 58%, #07040a 100%)',
       hairHex: '#1a0c14', outfitHex: '#7d1027', accentHex: '#fcd34d'
@@ -156,8 +156,8 @@
     const dy = e.clientY - avatar.lastY;
     avatar.lastX = e.clientX;
     avatar.lastY = e.clientY;
-    avatar.targetYaw = Math.max(-0.85, Math.min(0.85, avatar.targetYaw + dx * 0.008));
-    avatar.targetPitch = Math.max(-0.45, Math.min(0.45, avatar.targetPitch + dy * 0.006));
+    avatar.targetYaw = Math.max(-0.65, Math.min(0.65, avatar.targetYaw + dx * 0.007));
+    avatar.targetPitch = Math.max(-0.32, Math.min(0.32, avatar.targetPitch + dy * 0.005));
   });
   window.addEventListener('pointerup', (e) => {
     avatar.dragging = false;
@@ -187,8 +187,8 @@
         avatar.gazeX = -0.26;
         avatar.gazeY = 0.08;
       } else {
-        avatar.gazeX = (Math.random() - 0.5) * 0.20;
-        avatar.gazeY = (Math.random() - 0.5) * 0.12;
+        avatar.gazeX = (Math.random() - 0.5) * 0.18;
+        avatar.gazeY = (Math.random() - 0.5) * 0.10;
       }
       avatar.nextGazeAt = now + 1500 + Math.random() * 2000;
     }
@@ -203,8 +203,8 @@
     const THREE = window.THREE;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 100);
-    camera.position.set(0, 0.04, 4.15);
+    const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0.02, 4.75);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -212,203 +212,258 @@
     stage.innerHTML = '';
     stage.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xe9d5ff, 0.78);
+    // Balanced studio + cyber lighting for clean facial features
+    const ambient = new THREE.AmbientLight(0xf3e8ff, 0.92);
     scene.add(ambient);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.32);
-    keyLight.position.set(2.3, 3.0, 4.4);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.28);
+    keyLight.position.set(1.8, 2.8, 4.8);
     scene.add(keyLight);
-    const rimPrimary = new THREE.PointLight(0xa855f7, 3.2, 12);
-    rimPrimary.position.set(-2.4, 1.4, -1.0);
+    const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+    fillLight.position.set(-2.4, 0.8, 3.2);
+    scene.add(fillLight);
+    const rimPrimary = new THREE.PointLight(0xa855f7, 2.8, 12);
+    rimPrimary.position.set(-2.5, 1.4, -1.6);
     scene.add(rimPrimary);
-    const rimSecondary = new THREE.PointLight(0x38bdf8, 2.4, 12);
-    rimSecondary.position.set(2.5, -0.3, 1.5);
+    const rimSecondary = new THREE.PointLight(0x38bdf8, 2.2, 12);
+    rimSecondary.position.set(2.5, -0.2, -1.2);
     scene.add(rimSecondary);
 
     const root = new THREE.Group();
     scene.add(root);
 
     const suitMat = new THREE.MeshStandardMaterial({
-      color: 0x161129, metalness: 0.48, roughness: 0.34, emissive: 0x240b46, emissiveIntensity: 0.38
+      color: 0x1a1333, metalness: 0.45, roughness: 0.34, emissive: 0x2a0f54, emissiveIntensity: 0.36
     });
     const skinMat = new THREE.MeshStandardMaterial({
-      color: 0xf4dcd1, metalness: 0.06, roughness: 0.42
+      color: 0xf7dfd4, metalness: 0.04, roughness: 0.46
+    });
+    const cheekMat = new THREE.MeshStandardMaterial({
+      color: 0xf4a4b8, transparent: true, opacity: 0.24, roughness: 0.7
     });
     const hairMat = new THREE.MeshStandardMaterial({
-      color: 0x1e1136, metalness: 0.32, roughness: 0.38, emissive: 0x2e1065, emissiveIntensity: 0.42
+      color: 0x1e1138, metalness: 0.28, roughness: 0.40, emissive: 0x2b0f5e, emissiveIntensity: 0.35
     });
     const accentMat = new THREE.MeshStandardMaterial({
-      color: 0xc084fc, emissive: 0xa855f7, emissiveIntensity: 1.4, roughness: 0.18, metalness: 0.65
+      color: 0xc084fc, emissive: 0xa855f7, emissiveIntensity: 1.35, roughness: 0.2, metalness: 0.65
     });
 
-    // Shoulders & neck
-    const shoulders = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.96, 0.85, 36), suitMat);
-    shoulders.scale.set(1.24, 1, 0.62);
-    shoulders.position.set(0, -1.28, -0.05);
-    root.add(shoulders);
+    // Shoulders & cyber collar
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.92, 0.95, 36), suitMat);
+    torso.scale.set(1.20, 1.0, 0.58);
+    torso.position.set(0, -1.32, -0.06);
+    root.add(torso);
 
-    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.032, 16, 48), accentMat);
+    [-1, 1].forEach((side) => {
+      const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 24), suitMat);
+      shoulderCap.scale.set(1.15, 0.85, 0.85);
+      shoulderCap.position.set(side * 0.72, -1.08, -0.06);
+      root.add(shoulderCap);
+    });
+
+    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.028, 16, 48), accentMat);
     collarRing.rotation.x = Math.PI / 2.2;
-    collarRing.position.set(0, -0.90, 0.04);
+    collarRing.position.set(0, -0.88, 0.04);
     root.add(collarRing);
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.24, 0.56, 28), skinMat);
-    neck.position.set(0, -0.73, -0.02);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.50, 28), skinMat);
+    neck.position.set(0, -0.68, -0.02);
     root.add(neck);
 
     const headGroup = new THREE.Group();
-    headGroup.position.set(0, 0.05, 0);
+    headGroup.position.set(0, 0.08, 0);
     root.add(headGroup);
 
-    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.75, 40, 40), skinMat);
-    cranium.scale.set(0.91, 1.08, 0.94);
+    // Sculpted unobstructed face (cranium + jawline + soft cheeks)
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.68, 44, 44), skinMat);
+    cranium.scale.set(0.90, 1.04, 0.92);
     headGroup.add(cranium);
 
-    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.41, 32, 32), skinMat);
-    chin.scale.set(0.94, 1.02, 0.84);
-    chin.position.set(0, -0.44, 0.24);
-    headGroup.add(chin);
-
-    const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.83, 36, 36, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
-    hairCrown.scale.set(0.98, 1.07, 1.02);
-    hairCrown.position.set(0, 0.08, -0.07);
-    headGroup.add(hairCrown);
-
-    const hairBack = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.68, 1.24, 32, 1, true, Math.PI * 0.58, Math.PI * 1.84), hairMat);
-    hairBack.position.set(0, -0.44, -0.14);
-    headGroup.add(hairBack);
+    const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.40, 32, 32), skinMat);
+    jaw.scale.set(0.92, 0.96, 0.82);
+    jaw.position.set(0, -0.34, 0.16);
+    headGroup.add(jaw);
 
     [-1, 1].forEach((side) => {
-      const strand = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.74, 12, 18), hairMat);
-      strand.position.set(side * 0.64, -0.25, 0.16);
-      strand.rotation.z = side * 0.16;
-      headGroup.add(strand);
+      const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.13, 18, 18), cheekMat);
+      cheek.scale.set(1.2, 0.72, 0.35);
+      cheek.position.set(side * 0.32, -0.10, 0.54);
+      headGroup.add(cheek);
+
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 16), skinMat);
+      ear.scale.set(0.45, 0.92, 0.65);
+      ear.position.set(side * 0.60, -0.03, -0.04);
+      headGroup.add(ear);
     });
 
-    // Tiara / Maang Tikka accessory
-    const tiara = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.024, 12, 64, Math.PI * 1.15), accentMat);
-    tiara.rotation.z = -Math.PI * 0.075;
-    tiara.rotation.x = 0.55;
-    tiara.position.set(0, 0.34, 0.15);
+    // Hair — strictly BEHIND and ABOVE the face so forehead, eyes & lips stay 100% clear!
+    const hairBackDome = new THREE.Mesh(new THREE.SphereGeometry(0.75, 36, 36), hairMat);
+    hairBackDome.scale.set(1.01, 1.09, 0.96);
+    hairBackDome.position.set(0, 0.11, -0.20);
+    headGroup.add(hairBackDome);
+
+    // Flowing back hair curtain placed cleanly behind neck/shoulders (z <= -0.26)
+    const hairFlowCenter = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 0.82, 16, 28), hairMat);
+    hairFlowCenter.scale.set(1.16, 1.0, 0.42);
+    hairFlowCenter.position.set(0, -0.42, -0.36);
+    headGroup.add(hairFlowCenter);
+
+    // Swept upper side-parted bangs sitting gracefully at the upper hairline (y >= 0.46)
+    [-1, 1].forEach((side) => {
+      const topSweep = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 24), hairMat);
+      topSweep.scale.set(1.12, 0.58, 0.78);
+      topSweep.position.set(side * 0.28, 0.54, 0.15);
+      topSweep.rotation.z = side * -0.34;
+      headGroup.add(topSweep);
+
+      // Sleek outer framing hair locks along left/right cheeks (never crossing face!)
+      const sideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.90, 14, 20), hairMat);
+      sideLock.scale.set(0.82, 1.0, 0.95);
+      sideLock.position.set(side * 0.63, -0.22, -0.04);
+      sideLock.rotation.z = side * 0.10;
+      headGroup.add(sideLock);
+
+      const lowerWave = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.65, 12, 18), hairMat);
+      lowerWave.position.set(side * 0.52, -0.68, -0.18);
+      lowerWave.rotation.z = side * -0.14;
+      headGroup.add(lowerWave);
+    });
+
+    // Cyber Tiara / Hairband resting above hairline
+    const tiara = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.024, 12, 64, Math.PI * 1.06), accentMat);
+    tiara.rotation.z = -Math.PI * 0.03;
+    tiara.rotation.x = 0.42;
+    tiara.position.set(0, 0.36, 0.12);
     headGroup.add(tiara);
 
-    // Royal Bindi / Forehead Jewel (Bridal style)
-    const bindi = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 16), accentMat);
-    bindi.scale.set(1, 1.2, 0.45);
-    bindi.position.set(0, 0.27, 0.69);
+    // Royal Bindi / Forehead Jewel (Royal Crimson style)
+    const bindi = new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 16), accentMat);
+    bindi.scale.set(1, 1.2, 0.42);
+    bindi.position.set(0, 0.25, 0.61);
     headGroup.add(bindi);
 
-    // Wireless Glowing Headphones (Casual style)
+    // Wireless Glowing Headphones (Casual Glow style)
     const headphoneGroup = new THREE.Group();
-    const hpBand = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.045, 14, 48, Math.PI), accentMat);
-    hpBand.position.set(0, 0.09, -0.02);
+    const hpBand = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.042, 14, 48, Math.PI), accentMat);
+    hpBand.position.set(0, 0.14, -0.02);
     headphoneGroup.add(hpBand);
     [-1, 1].forEach((side) => {
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.14, 24), suitMat);
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.13, 24), suitMat);
       cup.rotation.z = Math.PI / 2;
-      cup.position.set(side * 0.79, 0.02, 0.02);
-      const cupRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.022, 12, 32), accentMat);
+      cup.position.set(side * 0.72, 0.00, -0.02);
+      const cupRing = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.020, 12, 32), accentMat);
       cupRing.rotation.y = Math.PI / 2;
-      cupRing.position.set(side * 0.87, 0.02, 0.02);
+      cupRing.position.set(side * 0.79, 0.00, -0.02);
       headphoneGroup.add(cup, cupRing);
     });
     headGroup.add(headphoneGroup);
 
-    // Eyes
+    // Expressive Eyes
     const irisMat = new THREE.MeshStandardMaterial({
-      color: 0xc084fc, emissive: 0xa855f7, emissiveIntensity: 1.4, roughness: 0.1
+      color: 0xc084fc, emissive: 0xa855f7, emissiveIntensity: 1.25, roughness: 0.12
     });
-    const scleraMat = new THREE.MeshStandardMaterial({ color: 0xfdfcff, roughness: 0.2 });
+    const scleraMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.18 });
     const pupilMat = new THREE.MeshStandardMaterial({ color: 0x0b0618, roughness: 0.1 });
-    const lidMat = new THREE.MeshStandardMaterial({ color: 0xebd0c5, roughness: 0.45 });
+    const lashMat = new THREE.MeshStandardMaterial({ color: 0x1a0c28, roughness: 0.45 });
+    const lidMat = new THREE.MeshStandardMaterial({ color: 0xefd3c7, roughness: 0.48 });
     const browMat = new THREE.MeshStandardMaterial({ color: 0x26123d, roughness: 0.5 });
 
     const leftEyeGroup = new THREE.Group();
     const rightEyeGroup = new THREE.Group();
-    leftEyeGroup.position.set(-0.26, 0.05, 0.64);
-    rightEyeGroup.position.set(0.26, 0.05, 0.64);
+    leftEyeGroup.position.set(-0.23, 0.04, 0.56);
+    rightEyeGroup.position.set(0.23, 0.04, 0.56);
     headGroup.add(leftEyeGroup, rightEyeGroup);
 
-    const leftLid = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), lidMat);
-    const rightLid = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), lidMat);
+    const leftLid = new THREE.Mesh(new THREE.SphereGeometry(0.122, 20, 16), lidMat);
+    const rightLid = new THREE.Mesh(new THREE.SphereGeometry(0.122, 20, 16), lidMat);
     const leftIris = new THREE.Group();
     const rightIris = new THREE.Group();
 
-    [[leftEyeGroup, leftIris, leftLid], [rightEyeGroup, rightIris, rightLid]].forEach(([eg, ig, lid]) => {
-      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.125, 24, 24), scleraMat);
-      sclera.scale.set(1.18, 0.88, 0.55);
+    [[leftEyeGroup, leftIris, leftLid, -1], [rightEyeGroup, rightIris, rightLid, 1]].forEach(([eg, ig, lid, side]) => {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 24), scleraMat);
+      sclera.scale.set(1.20, 0.88, 0.50);
       eg.add(sclera);
 
-      const iris = new THREE.Mesh(new THREE.CircleGeometry(0.068, 24), irisMat);
-      iris.position.z = 0.072;
+      const iris = new THREE.Mesh(new THREE.CircleGeometry(0.064, 24), irisMat);
+      iris.position.z = 0.062;
       const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.032, 20), pupilMat);
-      pupil.position.z = 0.076;
-      const sparkle = new THREE.Mesh(new THREE.CircleGeometry(0.015, 12), scleraMat);
-      sparkle.position.set(0.022, 0.024, 0.08);
-      ig.add(iris, pupil, sparkle);
+      pupil.position.z = 0.066;
+      const sparkle1 = new THREE.Mesh(new THREE.CircleGeometry(0.015, 12), scleraMat);
+      sparkle1.position.set(0.020, 0.022, 0.070);
+      const sparkle2 = new THREE.Mesh(new THREE.CircleGeometry(0.008, 10), scleraMat);
+      sparkle2.position.set(-0.018, -0.016, 0.070);
+      ig.add(iris, pupil, sparkle1, sparkle2);
       eg.add(ig);
 
-      lid.scale.set(1.24, 0.05, 0.65);
-      lid.position.set(0, 0.09, 0.02);
+      // Subtle upper lash accent
+      const lash = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.013, 8, 24, Math.PI * 0.85), lashMat);
+      lash.rotation.z = Math.PI * 0.075;
+      lash.position.set(0, 0.015, 0.045);
+      eg.add(lash);
+
+      lid.scale.set(1.22, 0.04, 0.58);
+      lid.position.set(0, 0.088, 0.018);
       eg.add(lid);
     });
 
-    const leftBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.18, 8, 12), browMat);
-    leftBrow.rotation.z = Math.PI / 2 + 0.08;
-    leftBrow.position.set(-0.26, 0.23, 0.67);
-    const rightBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.18, 8, 12), browMat);
-    rightBrow.rotation.z = Math.PI / 2 - 0.08;
-    rightBrow.position.set(0.26, 0.23, 0.67);
+    const leftBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.16, 8, 12), browMat);
+    leftBrow.rotation.z = Math.PI / 2 + 0.09;
+    leftBrow.position.set(-0.23, 0.21, 0.58);
+    const rightBrow = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.16, 8, 12), browMat);
+    rightBrow.rotation.z = Math.PI / 2 - 0.09;
+    rightBrow.position.set(0.23, 0.21, 0.58);
     headGroup.add(leftBrow, rightBrow);
 
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.15, 18), skinMat);
-    nose.rotation.x = Math.PI * 0.35;
-    nose.position.set(0, -0.11, 0.72);
+    // Sculpted subtle nose
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.046, 18, 18), skinMat);
+    nose.scale.set(0.82, 1.35, 0.92);
+    nose.position.set(0, -0.08, 0.62);
     headGroup.add(nose);
 
     // Articulated Lip-Sync Mouth
     const lipMat = new THREE.MeshStandardMaterial({
-      color: 0xd97398, emissive: 0x6b1d47, emissiveIntensity: 0.35, roughness: 0.28
+      color: 0xe06c96, emissive: 0x6b1d47, emissiveIntensity: 0.28, roughness: 0.28
     });
-    const mouthCavityMat = new THREE.MeshStandardMaterial({ color: 0x260824, roughness: 0.8 });
+    const mouthCavityMat = new THREE.MeshStandardMaterial({ color: 0x2b0824, roughness: 0.8 });
     const mouthGroup = new THREE.Group();
-    mouthGroup.position.set(0, -0.32, 0.65);
+    mouthGroup.position.set(0, -0.28, 0.58);
     headGroup.add(mouthGroup);
 
-    const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.17, 8, 16), lipMat);
+    const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.145, 8, 16), lipMat);
     upperLip.rotation.z = Math.PI / 2;
-    upperLip.position.y = 0.016;
-    const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.15, 8, 16), lipMat);
+    upperLip.position.y = 0.014;
+    const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.135, 8, 16), lipMat);
     lowerLip.rotation.z = Math.PI / 2;
-    lowerLip.position.y = -0.02;
-    const mouthCavity = new THREE.Mesh(new THREE.SphereGeometry(0.088, 18, 14), mouthCavityMat);
-    mouthCavity.scale.set(1.22, 0.1, 0.45);
-    mouthCavity.position.z = -0.015;
+    lowerLip.position.y = -0.018;
+    const mouthCavity = new THREE.Mesh(new THREE.SphereGeometry(0.078, 18, 14), mouthCavityMat);
+    mouthCavity.scale.set(1.18, 0.08, 0.42);
+    mouthCavity.position.z = -0.014;
     mouthGroup.add(mouthCavity, upperLip, lowerLip);
 
-    // Orbiting Halo Rings
-    const ringMat1 = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.56 });
-    const ringMat2 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42 });
-    const halo1 = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.012, 12, 96), ringMat1);
+    // Luminous Halo Rings positioned strictly BEHIND the avatar (zero face overlap!)
+    const ringMat1 = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.45 });
+    const ringMat2 = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.34 });
+    const halo1 = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.012, 12, 96), ringMat1);
     const halo2 = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.008, 12, 96), ringMat2);
-    halo1.rotation.x = 1.2;
-    halo2.rotation.x = -0.9;
-    halo2.rotation.y = 0.4;
+    halo1.position.set(0, 0.06, -1.05);
+    halo2.position.set(0, 0.06, -1.25);
+    halo1.rotation.x = 0.22;
+    halo2.rotation.x = -0.18;
     scene.add(halo1, halo2);
 
-    // Floating energy particles
-    const pCount = 110;
+    // Ambient floating energy particles in background
+    const pCount = 95;
     const pGeo = new THREE.BufferGeometry();
     const pPos = new Float32Array(pCount * 3);
     for (let i = 0; i < pCount; i++) {
-      const r = 1.7 + Math.random() * 2.1;
+      const r = 1.6 + Math.random() * 2.2;
       const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.5) * Math.PI;
+      const phi = (Math.random() - 0.5) * Math.PI * 0.85;
       pPos[i * 3] = Math.cos(theta) * Math.cos(phi) * r;
       pPos[i * 3 + 1] = Math.sin(phi) * r;
-      pPos[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * r - 1.0;
+      pPos[i * 3 + 2] = -1.2 - Math.abs(Math.sin(theta) * Math.cos(phi) * r);
     }
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-    const pMat = new THREE.PointsMaterial({ color: 0xc084fc, size: 0.032, transparent: true, opacity: 0.72 });
+    const pMat = new THREE.PointsMaterial({ color: 0xc084fc, size: 0.032, transparent: true, opacity: 0.68 });
     const particles = new THREE.Points(pGeo, pMat);
     scene.add(particles);
 
@@ -429,7 +484,6 @@
       const cfg = STATE_COLORS[avatar.state] || STATE_COLORS.idle;
       const style = CHARACTER_STYLES[avatar.characterStyle] || CHARACTER_STYLES.cyber;
 
-      // Apply character outfit & accessories
       suitMat.color.setHex(style.suit);
       suitMat.emissive.setHex(style.suitEmissive);
       hairMat.color.setHex(style.hair);
@@ -450,97 +504,96 @@
       ringMat2.color.setHex(cfg.secondary);
       pMat.color.setHex(activePrimary);
 
-      camera.position.z += ((avatar.compact ? 3.85 : 4.25) - camera.position.z) * 0.08;
+      camera.position.z += ((avatar.compact ? 4.45 : 4.85) - camera.position.z) * 0.08;
 
       if (avatar.lightingPreset === 'studio') {
-        ambient.intensity = 1.05;
-        keyLight.intensity = 1.5;
+        ambient.intensity = 1.12;
+        keyLight.intensity = 1.45;
       } else if (avatar.lightingPreset === 'neon') {
-        ambient.intensity = 0.45;
-        keyLight.intensity = 0.85;
-        rimPrimary.intensity = 4.4;
+        ambient.intensity = 0.65;
+        keyLight.intensity = 0.95;
+        rimPrimary.intensity = 4.2;
       } else {
-        ambient.intensity = 0.78;
-        keyLight.intensity = 1.32;
-        rimPrimary.intensity = 3.2;
+        ambient.intensity = 0.92;
+        keyLight.intensity = 1.28;
+        rimPrimary.intensity = 2.8;
       }
 
-      const breathe = Math.sin(t * 2.1) * 0.032;
-      root.position.y = breathe + (avatar.compact ? 0.14 : 0.0);
+      const breathe = Math.sin(t * 2.0) * 0.028;
+      root.position.y = breathe + (avatar.compact ? 0.14 : 0.04);
 
       let statePitch = 0, stateYaw = 0, stateRoll = 0;
       const isWaving = now < avatar.waveUntil;
       if (isWaving) {
-        stateRoll = Math.sin(t * 9.0) * 0.10;
-        statePitch = -0.06;
-      } else if (avatar.state === 'listening') {
-        stateRoll = Math.sin(t * 2.5) * 0.08;
+        stateRoll = Math.sin(t * 9.0) * 0.09;
         statePitch = -0.05;
+      } else if (avatar.state === 'listening') {
+        stateRoll = Math.sin(t * 2.4) * 0.07;
+        statePitch = -0.04;
       } else if (avatar.state === 'speaking') {
-        stateYaw = Math.sin(t * 2.6) * 0.08;
-        statePitch = Math.sin(t * 4.2) * 0.04;
+        stateYaw = Math.sin(t * 2.6) * 0.07;
+        statePitch = Math.sin(t * 4.0) * 0.035;
       } else if (avatar.state === 'thinking' || avatar.state === 'processing') {
-        stateYaw = Math.sin(t * 1.6) * 0.14;
-        statePitch = -0.10;
+        stateYaw = Math.sin(t * 1.5) * 0.12;
+        statePitch = -0.08;
       } else if (avatar.state === 'happy') {
-        statePitch = Math.sin(t * 5.0) * 0.06;
+        statePitch = Math.sin(t * 4.8) * 0.05;
       } else if (avatar.state === 'confused') {
-        stateRoll = 0.18;
+        stateRoll = 0.15;
       } else if (avatar.state === 'error') {
-        stateYaw = Math.sin(t * 18.0) * 0.06;
+        stateYaw = Math.sin(t * 16.0) * 0.05;
       } else if (avatar.state === 'sleeping') {
-        statePitch = 0.24;
+        statePitch = 0.22;
       } else {
-        stateYaw = Math.sin(t * 0.8) * 0.06;
+        stateYaw = Math.sin(t * 0.8) * 0.05;
       }
 
       headGroup.rotation.y = avatar.yaw + stateYaw;
       headGroup.rotation.x = avatar.pitch + statePitch;
       headGroup.rotation.z = stateRoll;
 
-      leftIris.position.x = avatar.gazeX * 0.12;
-      leftIris.position.y = avatar.gazeY * 0.08;
-      rightIris.position.x = avatar.gazeX * 0.12;
-      rightIris.position.y = avatar.gazeY * 0.08;
+      leftIris.position.x = avatar.gazeX * 0.10;
+      leftIris.position.y = avatar.gazeY * 0.07;
+      rightIris.position.x = avatar.gazeX * 0.10;
+      rightIris.position.y = avatar.gazeY * 0.07;
 
       const lidScaleY = 0.04 + avatar.blink * 0.92;
       leftLid.scale.y = lidScaleY;
       rightLid.scale.y = lidScaleY;
-      leftLid.position.y = 0.09 - avatar.blink * 0.09;
-      rightLid.position.y = 0.09 - avatar.blink * 0.09;
+      leftLid.position.y = 0.088 - avatar.blink * 0.088;
+      rightLid.position.y = 0.088 - avatar.blink * 0.088;
 
       if (avatar.state === 'happy' || isWaving) {
-        leftBrow.position.y = 0.26; rightBrow.position.y = 0.26;
-        leftBrow.rotation.z = Math.PI / 2 + 0.12; rightBrow.rotation.z = Math.PI / 2 - 0.12;
+        leftBrow.position.y = 0.235; rightBrow.position.y = 0.235;
+        leftBrow.rotation.z = Math.PI / 2 + 0.13; rightBrow.rotation.z = Math.PI / 2 - 0.13;
       } else if (avatar.state === 'confused') {
-        leftBrow.position.y = 0.28; rightBrow.position.y = 0.21;
-        leftBrow.rotation.z = Math.PI / 2 + 0.22; rightBrow.rotation.z = Math.PI / 2 + 0.08;
+        leftBrow.position.y = 0.245; rightBrow.position.y = 0.195;
+        leftBrow.rotation.z = Math.PI / 2 + 0.20; rightBrow.rotation.z = Math.PI / 2 + 0.06;
       } else if (avatar.state === 'error') {
-        leftBrow.position.y = 0.21; rightBrow.position.y = 0.21;
-        leftBrow.rotation.z = Math.PI / 2 - 0.18; rightBrow.rotation.z = Math.PI / 2 + 0.18;
+        leftBrow.position.y = 0.195; rightBrow.position.y = 0.195;
+        leftBrow.rotation.z = Math.PI / 2 - 0.16; rightBrow.rotation.z = Math.PI / 2 + 0.16;
       } else {
-        leftBrow.position.y = 0.23; rightBrow.position.y = 0.23;
-        leftBrow.rotation.z = Math.PI / 2 + 0.08; rightBrow.rotation.z = Math.PI / 2 - 0.08;
+        leftBrow.position.y = 0.21; rightBrow.position.y = 0.21;
+        leftBrow.rotation.z = Math.PI / 2 + 0.09; rightBrow.rotation.z = Math.PI / 2 - 0.09;
       }
 
       // Expressive real-time lip synchronization while speaking
       const speakingOpen = avatar.state === 'speaking'
-        ? Math.max(avatar.lipSync, 0.24 + Math.abs(Math.sin(t * 15.0)) * 0.52)
+        ? Math.max(avatar.lipSync, 0.22 + Math.abs(Math.sin(t * 15.0)) * 0.50)
         : 0;
-      const smileCurve = (avatar.state === 'happy' || isWaving) ? 0.036 : (avatar.state === 'error' ? -0.025 : 0.014);
+      const smileCurve = (avatar.state === 'happy' || isWaving) ? 0.032 : (avatar.state === 'error' ? -0.022 : 0.012);
 
-      upperLip.position.y = 0.016 + speakingOpen * 0.05;
-      lowerLip.position.y = -0.02 - speakingOpen * 0.095 + smileCurve * 0.4;
-      mouthCavity.scale.y = 0.06 + speakingOpen * 1.15;
-      mouthGroup.scale.x = (avatar.state === 'happy' || isWaving) ? 1.24 : (avatar.state === 'confused' ? 0.82 : 1.0);
+      upperLip.position.y = 0.014 + speakingOpen * 0.044;
+      lowerLip.position.y = -0.018 - speakingOpen * 0.085 + smileCurve * 0.35;
+      mouthCavity.scale.y = 0.05 + speakingOpen * 1.12;
+      mouthGroup.scale.x = (avatar.state === 'happy' || isWaving) ? 1.20 : (avatar.state === 'confused' ? 0.84 : 1.0);
 
-      const haloSpeed = (avatar.state === 'processing' || avatar.state === 'thinking') ? 2.4 : (avatar.state === 'speaking' ? 1.7 : 0.55);
-      halo1.rotation.z += 0.008 * haloSpeed;
-      halo1.rotation.y = Math.sin(t * 0.7) * 0.35;
-      halo2.rotation.z -= 0.006 * haloSpeed;
-      const pulse = 1 + (avatar.state === 'listening' || avatar.state === 'speaking' ? Math.sin(t * 9) * 0.045 + avatar.lipSync * 0.09 : Math.sin(t * 2) * 0.015);
+      const haloSpeed = (avatar.state === 'processing' || avatar.state === 'thinking') ? 2.2 : (avatar.state === 'speaking' ? 1.6 : 0.55);
+      halo1.rotation.z += 0.007 * haloSpeed;
+      halo2.rotation.z -= 0.005 * haloSpeed;
+      const pulse = 1 + (avatar.state === 'listening' || avatar.state === 'speaking' ? Math.sin(t * 9) * 0.045 + avatar.lipSync * 0.08 : Math.sin(t * 2) * 0.015);
       halo1.scale.setScalar(pulse);
-      particles.rotation.y += 0.002 * haloSpeed;
+      particles.rotation.z += 0.0012 * haloSpeed;
 
       renderer.render(scene, camera);
     }
@@ -574,8 +627,8 @@
       updateBiology(now);
       const t = now * 0.001;
       const w = window.innerWidth, h = window.innerHeight;
-      const cx = w * 0.5, cy = h * 0.48;
-      const scale = Math.min(w, h) * 0.30;
+      const cx = w * 0.5, cy = h * 0.49;
+      const scale = Math.min(w, h) * 0.28;
       const cfg = STATE_COLORS[avatar.state] || STATE_COLORS.idle;
       const style = CHARACTER_STYLES[avatar.characterStyle] || CHARACTER_STYLES.cyber;
       const accentHex = avatar.state === 'idle' ? style.accentHex : cfg.eye;
@@ -592,21 +645,20 @@
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Orbital holographic rings
+      // Background holographic rings
       for (let i = 0; i < 2; i++) {
         ctx.save();
-        ctx.rotate((i === 0 ? 1 : -1) * t * 0.5 + i * 0.8);
-        ctx.scale(1, 0.34);
+        ctx.rotate((i === 0 ? 1 : -1) * t * 0.45 + i * 0.8);
         ctx.beginPath();
         ctx.arc(0, 0, scale * (1.28 + i * 0.20), 0, Math.PI * 2);
-        ctx.strokeStyle = i === 0 ? accentHex + '90' : '#38bdf866';
+        ctx.strokeStyle = i === 0 ? accentHex + '66' : '#38bdf844';
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.restore();
       }
 
-      const ox = avatar.yaw * scale * 0.35;
-      const oy = avatar.pitch * scale * 0.25 + Math.sin(t * 2.1) * 4;
+      const ox = avatar.yaw * scale * 0.30;
+      const oy = avatar.pitch * scale * 0.22 + Math.sin(t * 2.1) * 4;
 
       // Shoulders
       ctx.beginPath();
@@ -617,16 +669,15 @@
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Hair silhouette
+      // Hair silhouette behind head
       ctx.beginPath();
-      ctx.ellipse(ox * 0.4, oy + scale * 0.04, scale * 0.72, scale * 0.86, 0, 0, Math.PI * 2);
+      ctx.ellipse(ox * 0.4, oy + scale * 0.04, scale * 0.72, scale * 0.88, 0, 0, Math.PI * 2);
       ctx.fillStyle = style.hairHex;
       ctx.fill();
       ctx.strokeStyle = accentHex + '88';
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Casual Headphones in fallback
       if (style.showHeadphones) {
         ctx.beginPath();
         ctx.arc(ox * 0.5, oy - scale * 0.04, scale * 0.78, Math.PI, 0);
@@ -638,13 +689,12 @@
       // Face contour
       const faceGrad = ctx.createRadialGradient(ox - 12, oy - 18, 10, ox, oy, scale * 0.65);
       faceGrad.addColorStop(0, '#fae4da');
-      faceGrad.addColorStop(1, '#d4b2a7');
+      faceGrad.addColorStop(1, '#d8b7ac');
       ctx.beginPath();
-      ctx.ellipse(ox, oy + scale * 0.05, scale * 0.54, scale * 0.66, 0, 0, Math.PI * 2);
+      ctx.ellipse(ox, oy + scale * 0.04, scale * 0.54, scale * 0.66, 0, 0, Math.PI * 2);
       ctx.fillStyle = faceGrad;
       ctx.fill();
 
-      // Bindi for Royal Crimson
       if (style.showBindi) {
         ctx.beginPath();
         ctx.arc(ox, oy - scale * 0.24, scale * 0.042, 0, Math.PI * 2);
@@ -652,7 +702,7 @@
         ctx.fill();
       }
 
-      // Eyes + natural blinking
+      // Eyes + blinking
       const eyeOpen = Math.max(0.06, 1 - avatar.blink);
       [-1, 1].forEach((side) => {
         const ex = ox + side * scale * 0.21;
@@ -676,10 +726,10 @@
       });
 
       // Lip-synced talking mouth
-      const open = avatar.state === 'speaking' ? Math.max(avatar.lipSync, 0.22 + Math.abs(Math.sin(t * 15)) * 0.55) : 0;
+      const open = avatar.state === 'speaking' ? Math.max(avatar.lipSync, 0.22 + Math.abs(Math.sin(t * 15)) * 0.52) : 0;
       ctx.beginPath();
       ctx.ellipse(ox, oy + scale * 0.30, scale * 0.135, scale * (0.026 + open * 0.09), 0, 0, Math.PI * 2);
-      ctx.fillStyle = open > 0.1 ? '#3b0a32' : '#d97398';
+      ctx.fillStyle = open > 0.1 ? '#3b0a32' : '#e06c96';
       ctx.fill();
       ctx.strokeStyle = '#e8799f';
       ctx.lineWidth = 2.5;

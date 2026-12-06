@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -52,12 +53,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.AvatarState
+import com.example.core.DiagnosticSeverity
+import com.example.core.DiagnosticsLogger
 import com.example.core.YasminDestination
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.YasminGlowCard
 import com.example.ui.theme.AmberPending
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.MistLavender
+import com.example.ui.theme.NeonRoseError
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
@@ -67,6 +71,7 @@ import com.example.viewmodel.YasminViewModel
 private enum class SettingsRoute(val title: String) {
     HUB("Settings"),
     CONNECTIONS("Connections"),
+    DIAGNOSTICS("Problem Diagnostics & Logs"),
     VOICE_LANGUAGE("Voice & language"),
     PERSONALITY("Personality"),
     CHATS_MEMORY("Chats & memory"),
@@ -79,23 +84,34 @@ private enum class SettingsRoute(val title: String) {
 }
 
 /**
- * LIA-style Settings Hub with dedicated sub-screens.
+ * LIA-style Settings Hub with dedicated sub-screens + Problem Diagnostics & Error Logs.
  * Strictly omits Account Login/Logout, Join Community, YouTube/Facebook, and Setup Videos per user instructions.
  */
 @Composable
 fun SettingsScreen(
     viewModel: YasminViewModel,
-    onNavigateRoot: (YasminDestination) -> Unit
+    onNavigateRoot: (YasminDestination) -> Unit,
+    openDiagnosticsTrigger: Int = 0
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val perms by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
+    val diagnosticLogs by DiagnosticsLogger.entries.collectAsStateWithLifecycle()
+    val errorCount = remember(diagnosticLogs) {
+        diagnosticLogs.count { it.severity == DiagnosticSeverity.ERROR }
+    }
 
     var currentRoute by rememberSaveable { mutableStateOf(SettingsRoute.HUB) }
     var showUserNameDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshPermissions()
+    }
+
+    LaunchedEffect(openDiagnosticsTrigger) {
+        if (openDiagnosticsTrigger > 0) {
+            currentRoute = SettingsRoute.DIAGNOSTICS
+        }
     }
 
     BackHandler(enabled = currentRoute != SettingsRoute.HUB) {
@@ -120,11 +136,11 @@ fun SettingsScreen(
                 .align(Alignment.TopCenter)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .padding(bottom = 92.dp),
+                .padding(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (currentRoute == SettingsRoute.HUB) {
-                // Hero Identity Header matching LIA Settings screenshots
+                // Hero Identity Header
                 YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AnimatedOrbStyleCanvas(
@@ -142,7 +158,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Your Personal AI Assistant",
+                                text = "Gemini 3.8 Live · Personal AI Assistant",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PlasmaOrchid
                             )
@@ -180,12 +196,22 @@ fun SettingsScreen(
                 YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
                     SettingsActionTile(
                         title = "Connections",
-                        subtitle = "Gemini key, Groq multi-keys & ElevenLabs",
+                        subtitle = "Gemini 3.8 Live key, Groq multi-keys & ElevenLabs",
                         icon = Icons.Filled.Key,
                         badgeText = "Ready",
                         badgeColor = EmeraldOnline,
                         onClick = { currentRoute = SettingsRoute.CONNECTIONS },
                         testTag = "settings_connections"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Problem Diagnostics & Logs",
+                        subtitle = "Live errors, API health check & Hindi solutions",
+                        icon = Icons.Filled.BugReport,
+                        badgeText = if (errorCount > 0) "$errorCount Error${if (errorCount > 1) "s" else ""}" else "Healthy",
+                        badgeColor = if (errorCount > 0) NeonRoseError else EmeraldOnline,
+                        onClick = { currentRoute = SettingsRoute.DIAGNOSTICS },
+                        testTag = "settings_diagnostics"
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
@@ -283,6 +309,7 @@ fun SettingsScreen(
 
                 when (currentRoute) {
                     SettingsRoute.CONNECTIONS -> ConnectionsSubPanel(viewModel)
+                    SettingsRoute.DIAGNOSTICS -> DiagnosticsSubPanel(viewModel)
                     SettingsRoute.VOICE_LANGUAGE -> VoiceAndLanguageSubPanel(
                         viewModel = viewModel,
                         onOpenPersonalityScreen = { currentRoute = SettingsRoute.PERSONALITY }

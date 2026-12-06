@@ -137,6 +137,43 @@ fun ConnectionsSubPanel(viewModel: YasminViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = TelemetryCyan
             )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Gemini Live & Chat Model",
+                style = MaterialTheme.typography.labelMedium,
+                color = MistLavender,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "gemini-3.8-flash" to "Gemini 3.8 Live",
+                    "gemini-4-hydrogen" to "Gemini 4",
+                    "gemini-3.5-flash-lite" to "3.5 Fast Lite"
+                ).forEach { (modelId, label) ->
+                    FilterChip(
+                        selected = settings.geminiModel == modelId,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(
+                                    geminiModel = modelId,
+                                    voiceModel = "$label ($modelId)"
+                                )
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Tip: Agar aapne APK bahar (GitHub Actions / sideload) se install kiya hai, toh apni free Google AI Studio Gemini key yahan paste karein taaki Gemini 3.8 Live bina rukawat chale.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MistLavender
+            )
             Spacer(Modifier.height(10.dp))
 
             OutlinedTextField(
