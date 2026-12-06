@@ -70,8 +70,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AvatarState
+import com.example.core.HomeVisualMode
 import com.example.core.YasminDestination
-import com.example.ui.components.Yasmin3DAvatarView
+import com.example.ui.components.AnimatedOrbStyleCanvas
+import com.example.ui.components.YasminLiveAvatarCanvas
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.AmethystSurfaceHigh
 import com.example.ui.theme.DeepRoyalContainer
@@ -100,6 +102,7 @@ fun HomeScreen(
     var showCreateImageDialog by remember { mutableStateOf(false) }
     var showWriteDialog by remember { mutableStateOf(false) }
     var didAutoListen by rememberSaveable { mutableStateOf(false) }
+    var didAutoGreet by rememberSaveable { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -122,6 +125,14 @@ fun HomeScreen(
             viewModel.startVoiceCapture(liveSession = true)
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Optional Auto Greeting Wave when YASMIN opens
+    LaunchedEffect(settings.autoGreetingEnabled) {
+        if (settings.autoGreetingEnabled && !didAutoGreet) {
+            didAutoGreet = true
+            viewModel.triggerGreetingWave()
         }
     }
 
@@ -217,25 +228,115 @@ fun HomeScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        // Live 3D Talking Female Avatar Hero Card
+        // Live Virtual Companion + AI Orb Hero Stage (Character / Orb / Combined)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(315.dp)
+                .height(340.dp)
                 .clip(RoundedCornerShape(28.dp))
                 .border(1.2.dp, GlowingBorderColor.copy(alpha = 0.6f), RoundedCornerShape(28.dp))
                 .background(MidnightVelvet),
             contentAlignment = Alignment.BottomCenter
         ) {
-            Yasmin3DAvatarView(
-                avatarState = avatarSnapshot.state,
-                lipSyncLevel = avatarSnapshot.lipSyncLevel,
-                characterStyle = settings.homeCharacter,
-                compactMode = true,
-                onReadyChanged = { viewModel.markForgeWebGlReady(it) },
-                onAvatarTapped = { triggerLiveMic() },
-                modifier = Modifier.fillMaxSize()
-            )
+            when (settings.homeVisualMode) {
+                HomeVisualMode.CHARACTER -> {
+                    YasminLiveAvatarCanvas(
+                        snapshot = avatarSnapshot,
+                        settings = settings,
+                        onAvatarTapped = { triggerLiveMic() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                HomeVisualMode.ORB -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(Color(0xFF2B1354), MidnightVelvet, ObsidianVoid)
+                                )
+                            )
+                            .clickable { triggerLiveMic() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedOrbStyleCanvas(
+                            style = settings.orbStyle,
+                            state = avatarSnapshot.state,
+                            audioLevel = voiceState.audioLevel,
+                            reduceMotion = settings.reduceMotion,
+                            size = 192.dp,
+                            modifier = Modifier.padding(bottom = 68.dp)
+                        )
+                    }
+                }
+
+                HomeVisualMode.COMBINED -> {
+                    YasminLiveAvatarCanvas(
+                        snapshot = avatarSnapshot,
+                        settings = settings,
+                        onAvatarTapped = { triggerLiveMic() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 10.dp, end = 10.dp)
+                            .size(66.dp)
+                            .clip(CircleShape)
+                            .background(ObsidianVoid.copy(alpha = 0.55f))
+                            .border(1.dp, GlowingBorderColor.copy(alpha = 0.65f), CircleShape)
+                            .clickable { triggerLiveMic() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedOrbStyleCanvas(
+                            style = settings.orbStyle,
+                            state = avatarSnapshot.state,
+                            audioLevel = voiceState.audioLevel,
+                            reduceMotion = settings.reduceMotion,
+                            size = 56.dp
+                        )
+                    }
+                }
+            }
+
+            // Compact Visual Mode Quick Switcher (Character / Orb / Both)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 10.dp, start = 10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(ObsidianVoid.copy(alpha = 0.68f))
+                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    HomeVisualMode.CHARACTER to "Girl",
+                    HomeVisualMode.ORB to "Orb",
+                    HomeVisualMode.COMBINED to "Both"
+                ).forEach { (mode, shortLabel) ->
+                    val selected = settings.homeVisualMode == mode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) ElectricViolet else Color.Transparent)
+                            .clickable {
+                                viewModel.updateSettings { it.copy(homeVisualMode = mode) }
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                            .testTag("home_mode_${mode.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) StarlightWhite else MistLavender,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
 
             // Bottom gradient scrim so Mic Ring & live captions stay ultra-legible
             Box(

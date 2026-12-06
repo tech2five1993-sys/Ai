@@ -43,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -168,8 +169,11 @@ class YasminViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var activeGenerationJob: Job? = null
+    private var greetingJob: Job? = null
 
     init {
+        container.avatarManager.markWebGlReady(true)
+        DiagnosticsLogger.updateHealth { it.copy(avatarWebGlReady = true) }
         viewModelScope.launch {
             conversations.collect { list ->
                 if (_activeConversationId.value == null && list.isNotEmpty()) {
@@ -749,6 +753,19 @@ class YasminViewModel(
 
     fun setAvatarState(state: AvatarState) {
         container.avatarManager.setState(state, state.displayLabel)
+    }
+
+    fun triggerGreetingWave() {
+        val currentState = container.avatarManager.snapshot.value.state
+        if (currentState == AvatarState.SPEAKING || currentState == AvatarState.LISTENING) return
+        greetingJob?.cancel()
+        container.avatarManager.triggerGreeting("Hello ${settings.value.userName}!")
+        greetingJob = viewModelScope.launch {
+            delay(2400L)
+            if (container.avatarManager.snapshot.value.state == AvatarState.GREETING) {
+                container.avatarManager.setState(AvatarState.IDLE, "Ready")
+            }
+        }
     }
 
     fun markForgeWebGlReady(ready: Boolean) {

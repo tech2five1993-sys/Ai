@@ -100,7 +100,7 @@ object VoiceprintAnalyzer {
         val frameSize = 512
         val hop = 256
         val activeFrames = mutableListOf<DoubleArray>()
-        var globalMaxRms = 1.0
+        var globalMaxRms = 0.0
 
         val frameRmsList = mutableListOf<Pair<Int, Double>>()
         var pos = 0
@@ -116,7 +116,7 @@ object VoiceprintAnalyzer {
             pos += hop
         }
 
-        val threshold = (globalMaxRms * 0.16).coerceAtLeast(0.012)
+        val threshold = (globalMaxRms * 0.14).coerceAtLeast(0.008)
         for ((offset, rms) in frameRmsList) {
             if (rms >= threshold && activeFrames.size < 45) {
                 val frame = DoubleArray(frameSize)

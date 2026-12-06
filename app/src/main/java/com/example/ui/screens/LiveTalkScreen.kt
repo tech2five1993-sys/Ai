@@ -58,9 +58,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.automation.ScreenShareService
+import com.example.core.HomeVisualMode
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.GlowStatusChip
-import com.example.ui.components.Yasmin3DAvatarView
+import com.example.ui.components.YasminLiveAvatarCanvas
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
@@ -91,7 +92,6 @@ fun LiveTalkScreen(
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
     val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
 
-    var show3DAvatar by rememberSaveable { mutableStateOf(true) }
     var autoStarted by rememberSaveable { mutableStateOf(false) }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -179,18 +179,23 @@ fun LiveTalkScreen(
                     }
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
-                        selected = show3DAvatar,
-                        onClick = { show3DAvatar = true },
-                        label = { Text("3D Model") },
-                        leadingIcon = { Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        selected = settings.homeVisualMode == HomeVisualMode.CHARACTER,
+                        onClick = { viewModel.updateSettings { it.copy(homeVisualMode = HomeVisualMode.CHARACTER) } },
+                        label = { Text("Girl") },
+                        leadingIcon = { Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(15.dp)) }
                     )
                     FilterChip(
-                        selected = !show3DAvatar,
-                        onClick = { show3DAvatar = false },
+                        selected = settings.homeVisualMode == HomeVisualMode.ORB,
+                        onClick = { viewModel.updateSettings { it.copy(homeVisualMode = HomeVisualMode.ORB) } },
                         label = { Text("Orb") },
-                        leadingIcon = { Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        leadingIcon = { Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                    )
+                    FilterChip(
+                        selected = settings.homeVisualMode == HomeVisualMode.COMBINED,
+                        onClick = { viewModel.updateSettings { it.copy(homeVisualMode = HomeVisualMode.COMBINED) } },
+                        label = { Text("Both") }
                     )
                 }
 
@@ -240,7 +245,7 @@ fun LiveTalkScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            // Main Stage: Full Talking 3D Model OR Selected Animated Orb
+            // Main Stage: Live Virtual Character, Animated Orb, or Combined Mode
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -250,37 +255,69 @@ fun LiveTalkScreen(
                     .border(1.2.dp, GlowingBorderColor.copy(alpha = 0.65f), RoundedCornerShape(30.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                if (show3DAvatar) {
-                    Yasmin3DAvatarView(
-                        avatarState = avatarSnapshot.state,
-                        lipSyncLevel = avatarSnapshot.lipSyncLevel,
-                        characterStyle = settings.homeCharacter,
-                        compactMode = true,
-                        onReadyChanged = { viewModel.markForgeWebGlReady(it) },
-                        onAvatarTapped = { startOrInterruptLive() },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    AnimatedOrbStyleCanvas(
-                        style = settings.orbStyle,
-                        state = avatarSnapshot.state,
-                        audioLevel = voiceState.audioLevel,
-                        reduceMotion = settings.reduceMotion,
-                        size = 240.dp,
-                        modifier = Modifier.clickable { startOrInterruptLive() }
-                    )
+                when (settings.homeVisualMode) {
+                    HomeVisualMode.CHARACTER -> {
+                        YasminLiveAvatarCanvas(
+                            snapshot = avatarSnapshot,
+                            settings = settings,
+                            onAvatarTapped = { startOrInterruptLive() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    HomeVisualMode.ORB -> {
+                        AnimatedOrbStyleCanvas(
+                            style = settings.orbStyle,
+                            state = avatarSnapshot.state,
+                            audioLevel = voiceState.audioLevel,
+                            reduceMotion = settings.reduceMotion,
+                            size = 240.dp,
+                            modifier = Modifier.clickable { startOrInterruptLive() }
+                        )
+                    }
+
+                    HomeVisualMode.COMBINED -> {
+                        YasminLiveAvatarCanvas(
+                            snapshot = avatarSnapshot,
+                            settings = settings,
+                            onAvatarTapped = { startOrInterruptLive() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(14.dp)
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianVoid.copy(alpha = 0.62f))
+                                .border(1.2.dp, GlowingBorderColor.copy(alpha = 0.7f), CircleShape)
+                                .clickable { startOrInterruptLive() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedOrbStyleCanvas(
+                                style = settings.orbStyle,
+                                state = avatarSnapshot.state,
+                                audioLevel = voiceState.audioLevel,
+                                reduceMotion = settings.reduceMotion,
+                                size = 64.dp
+                            )
+                        }
+                    }
                 }
 
-                // Voice preset + Gemini 3.8 Live badge
+                // Character + Voice preset + Live Viseme indicator badge
+                val visemeLabel = if (voiceState.isSpeaking) {
+                    " · Lip-Sync [${avatarSnapshot.visemeFrame.viseme.code}]"
+                } else ""
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 10.dp),
                     shape = RoundedCornerShape(999.dp),
-                    color = ObsidianVoid.copy(alpha = 0.72f)
+                    color = ObsidianVoid.copy(alpha = 0.74f)
                 ) {
                     Text(
-                        text = "${settings.assistantName} · Gemini 3.8 Live · ${settings.selectedVoice.displayName}",
+                        text = "${settings.assistantName} · ${settings.homeCharacter.label}$visemeLabel",
                         style = MaterialTheme.typography.labelMedium,
                         color = StarlightWhite,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)

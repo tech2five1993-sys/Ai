@@ -82,6 +82,7 @@ private enum class SettingsRoute(val title: String) {
     PERSONALITY("Personality"),
     CHATS_MEMORY("Chats & memory"),
     LOOK_FEEL("Look & feel"),
+    HOME_CHARACTER("Home Character"),
     ORB_STUDIO("Orb style"),
     VOICE_KEYBOARD("Voice keyboard"),
     BROADCAST_ROOMS("Broadcast & Voice Rooms"),
@@ -125,7 +126,7 @@ fun SettingsScreen(
     BackHandler(enabled = currentRoute != SettingsRoute.HUB) {
         currentRoute = when (currentRoute) {
             SettingsRoute.PERSONALITY -> SettingsRoute.VOICE_LANGUAGE
-            SettingsRoute.ORB_STUDIO -> SettingsRoute.LOOK_FEEL
+            SettingsRoute.ORB_STUDIO, SettingsRoute.HOME_CHARACTER -> SettingsRoute.LOOK_FEEL
             else -> SettingsRoute.HUB
         }
     }
@@ -328,7 +329,7 @@ fun SettingsScreen(
                         onClick = {
                             currentRoute = when (currentRoute) {
                                 SettingsRoute.PERSONALITY -> SettingsRoute.VOICE_LANGUAGE
-                                SettingsRoute.ORB_STUDIO -> SettingsRoute.LOOK_FEEL
+                                SettingsRoute.ORB_STUDIO, SettingsRoute.HOME_CHARACTER -> SettingsRoute.LOOK_FEEL
                                 else -> SettingsRoute.HUB
                             }
                         },
@@ -360,8 +361,10 @@ fun SettingsScreen(
                     SettingsRoute.LOOK_FEEL -> LookAndFeelSubPanel(
                         viewModel = viewModel,
                         onOpenOrbStudio = { currentRoute = SettingsRoute.ORB_STUDIO },
+                        onOpenCharacterStudio = { currentRoute = SettingsRoute.HOME_CHARACTER },
                         onOpen3DForge = { onNavigateRoot(YasminDestination.FORGE) }
                     )
+                    SettingsRoute.HOME_CHARACTER -> CharacterSelectionSubPanel(viewModel)
                     SettingsRoute.ORB_STUDIO -> OrbStyleStudioSubPanel(viewModel)
                     SettingsRoute.VOICE_KEYBOARD,
                     SettingsRoute.BROADCAST_ROOMS,

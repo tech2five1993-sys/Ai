@@ -13,6 +13,9 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
 import com.example.avatar.AvatarManager
+import com.example.avatar.PhonemeVisemeEngine
+import com.example.avatar.Viseme
+import com.example.avatar.VisemeFrame
 import com.example.core.AvatarState
 import com.example.core.DiagnosticCategory
 import com.example.core.DiagnosticsLogger
@@ -32,8 +35,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.sin
 
 data class SystemTtsVoiceItem(
     val voiceName: String,
@@ -88,6 +92,8 @@ class VoiceManager(
 
     // Streaming sentence TTS tracking for instant zero-wait voice replies
     private val queuedUtterances = AtomicInteger(0)
+    private val utteranceTextMap = ConcurrentHashMap<String, String>()
+    private val receivedRangeCallback = AtomicBoolean(false)
     @Volatile private var streamingSpeechInProgress = false
     @Volatile private var streamingViaElevenLabs = false
     @Volatile private var hasQueuedFirstChunk = false
@@ -105,6 +111,8 @@ class VoiceManager(
                 DiagnosticsLogger.logSuccess(DiagnosticCategory.TTS, "Speaker / TTS Ready", "Android TextToSpeech initialized (${_systemVoices.value.size} Hindi/English voices)")
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        receivedRangeCallback.set(false)
+                        val spokenText = utteranceId?.let { utteranceTextMap[it] }.orEmpty()
                         mainHandler.post {
                             _state.value = _state.value.copy(
                                 isSpeaking = true,
@@ -112,20 +120,39 @@ class VoiceManager(
                                 statusText = "Speaking..."
                             )
                             avatarManager.setState(AvatarState.SPEAKING, "Speaking")
-                            startSimulatedTtsLipSync()
+                            startFallbackSentenceVisemeSync(spokenText)
                             armBargeInIfLive()
                         }
                     }
 
+                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                        super.onRangeStart(utteranceId, start, end, frame)
+                        if (!activeSettings.lipSyncEnabled || !activeSettings.audioSyncEnabled) return
+                        receivedRangeCallback.set(true)
+                        val fullText = utteranceId?.let { utteranceTextMap[it] } ?: return
+                        val safeStart = start.coerceIn(0, fullText.length)
+                        val safeEnd = end.coerceIn(safeStart, fullText.length)
+                        val currentWord = fullText.substring(safeStart, safeEnd).trim()
+                        if (currentWord.isNotEmpty()) {
+                            playWordVisemeSequence(currentWord)
+                        }
+                    }
+
                     override fun onDone(utteranceId: String?) {
+                        if (utteranceId != null) utteranceTextMap.remove(utteranceId)
                         val remaining = queuedUtterances.decrementAndGet().coerceAtLeast(0)
                         if (remaining == 0 && !streamingSpeechInProgress) {
                             mainHandler.post { handleSpeechFinished() }
+                        } else {
+                            // Natural sentence-end closure pause between queued clauses
+                            androidTtsLipJob?.cancel()
+                            avatarManager.resetMouthToNeutral()
                         }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
+                        if (utteranceId != null) utteranceTextMap.remove(utteranceId)
                         val remaining = queuedUtterances.decrementAndGet().coerceAtLeast(0)
                         if (remaining == 0 && !streamingSpeechInProgress) {
                             mainHandler.post { handleSpeechFinished() }
@@ -199,8 +226,8 @@ class VoiceManager(
         if (!_state.value.isLiveSessionActive) return
         liveAudioRecorder.startBargeInMonitor(scope) {
             if (_state.value.isSpeaking) {
-                DiagnosticsLogger.logInfo(DiagnosticCategory.VOICE, "Instant Barge-In", "User interrupted speech — switching to listening immediately")
-                stopSpeaking(preserveLiveSession = true)
+                DiagnosticsLogger.logInfo(DiagnosticCategory.VOICE, "Instant Barge-In", "User interrupted speech — closing mouth & switching to listening")
+                stopSpeaking(preserveLiveSession = true, interrupted = true)
                 onBargeInCallback?.invoke()
                 val audioCb = onLiveAudioCallback
                 if (audioCb != null) {
@@ -210,31 +237,80 @@ class VoiceManager(
         }
     }
 
-    private fun startSimulatedTtsLipSync() {
+    /**
+     * Real-Time Word-Locked Phoneme-to-Viseme stepping driven by Android TTS onRangeStart().
+     */
+    private fun playWordVisemeSequence(word: String) {
+        if (!activeSettings.lipSyncEnabled) {
+            avatarManager.resetMouthToNeutral()
+            return
+        }
         androidTtsLipJob?.cancel()
+        val segments = PhonemeVisemeEngine.wordToVisemes(word, activeSettings.speechSpeed)
+        val sensitivity = activeSettings.mouthSensitivity
         androidTtsLipJob = scope.launch {
-            var phase = 0.0
-            while (isActive && _state.value.isSpeaking) {
-                val amp = ((sin(phase * 14.5) * 0.36 + sin(phase * 23.0) * 0.24 + 0.48).coerceIn(0.10, 0.96)).toFloat()
-                _state.value = _state.value.copy(audioLevel = amp)
-                avatarManager.updateLipSync(amp)
-                phase += 0.055
-                delay(50)
+            for (seg in segments) {
+                if (!isActive || !_state.value.isSpeaking) break
+                val frame = VisemeFrame.fromViseme(
+                    viseme = seg.viseme,
+                    energy = seg.weight,
+                    sensitivity = sensitivity
+                )
+                _state.value = _state.value.copy(audioLevel = frame.jawOpen)
+                avatarManager.updateViseme(frame, activeWord = word)
+                delay(seg.durationMs.coerceIn(28L, 240L))
             }
-            avatarManager.updateLipSync(0f)
+            if (isActive && _state.value.isSpeaking) {
+                val rest = VisemeFrame.fromViseme(Viseme.NEUTRAL, 0.05f, sensitivity)
+                avatarManager.updateViseme(rest, activeWord = word)
+            }
+        }
+    }
+
+    /**
+     * Text-calibrated Phoneme-to-Viseme timeline fallback ONLY if the device TTS engine
+     * does not fire onRangeStart() within 220ms of utterance start.
+     */
+    private fun startFallbackSentenceVisemeSync(spokenText: String) {
+        if (!activeSettings.lipSyncEnabled || spokenText.isBlank()) {
+            avatarManager.resetMouthToNeutral()
+            return
+        }
+        androidTtsLipJob?.cancel()
+        val timeline = PhonemeVisemeEngine.sentenceToTimeline(spokenText, activeSettings.speechSpeed)
+        val sensitivity = activeSettings.mouthSensitivity
+        androidTtsLipJob = scope.launch {
+            // Give hardware TTS onRangeStart() first priority
+            delay(180L)
+            if (receivedRangeCallback.get()) return@launch
+            for (seg in timeline) {
+                if (!isActive || !_state.value.isSpeaking || receivedRangeCallback.get()) break
+                val frame = VisemeFrame.fromViseme(
+                    viseme = seg.viseme,
+                    energy = seg.weight,
+                    sensitivity = sensitivity
+                )
+                _state.value = _state.value.copy(audioLevel = frame.jawOpen)
+                avatarManager.updateViseme(frame)
+                delay(seg.durationMs.coerceIn(30L, 260L))
+            }
+            if (!receivedRangeCallback.get()) {
+                avatarManager.resetMouthToNeutral()
+            }
         }
     }
 
     private fun handleSpeechFinished() {
         liveAudioRecorder.stopBargeInMonitor()
         androidTtsLipJob?.cancel()
+        utteranceTextMap.clear()
         val keepListening = _state.value.isLiveSessionActive && activeSettings.continuousVoiceMode
         _state.value = _state.value.copy(
             isSpeaking = false,
             audioLevel = 0f,
             statusText = if (keepListening) "Listening..." else "Tap the mic to talk live"
         )
-        avatarManager.updateLipSync(0f)
+        avatarManager.resetMouthToNeutral()
         avatarManager.setState(AvatarState.IDLE, "Standing by")
 
         if (keepListening) {
@@ -594,9 +670,17 @@ class VoiceManager(
                 speed = settings.speechSpeed,
                 volume = settings.voiceVolume,
                 scope = scope,
+                mouthSensitivity = settings.mouthSensitivity,
+                frameDelayMs = settings.lipSyncQuality.frameDelayMs,
                 onLipSync = { level ->
                     _state.value = _state.value.copy(audioLevel = level)
-                    avatarManager.updateLipSync(level)
+                },
+                onViseme = { frame ->
+                    if (settings.lipSyncEnabled && settings.audioSyncEnabled) {
+                        avatarManager.updateViseme(frame)
+                    } else {
+                        avatarManager.resetMouthToNeutral()
+                    }
                 },
                 onFallbackText = { sentence ->
                     configureTtsForPreset(settings.selectedVoice, settings)
@@ -632,10 +716,13 @@ class VoiceManager(
             TextToSpeech.QUEUE_ADD
         }
         queuedUtterances.incrementAndGet()
+        val spoken = clean.take(600)
+        val uid = UUID.randomUUID().toString()
+        utteranceTextMap[uid] = spoken
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, activeSettings.voiceVolume.coerceIn(0.1f, 1.0f))
         }
-        tts?.speak(clean.take(600), mode, params, UUID.randomUUID().toString())
+        tts?.speak(spoken, mode, params, uid)
     }
 
     fun finishStreamingSpeech() {
@@ -704,9 +791,17 @@ class VoiceManager(
                     speed = settings.speechSpeed,
                     volume = settings.voiceVolume,
                     scope = scope,
+                    mouthSensitivity = settings.mouthSensitivity,
+                    frameDelayMs = settings.lipSyncQuality.frameDelayMs,
                     onLipSync = { level ->
                         _state.value = _state.value.copy(audioLevel = level)
-                        avatarManager.updateLipSync(level)
+                    },
+                    onViseme = { frame ->
+                        if (settings.lipSyncEnabled && settings.audioSyncEnabled) {
+                            avatarManager.updateViseme(frame)
+                        } else {
+                            avatarManager.resetMouthToNeutral()
+                        }
                     },
                     onComplete = { handleSpeechFinished() }
                 )
@@ -733,7 +828,6 @@ class VoiceManager(
         val chosenVoiceObj = if (settings.selectedSystemVoiceName.isNotBlank()) {
             runCatching { engine.voices?.firstOrNull { it.name == settings.selectedSystemVoiceName } }.getOrNull()
         } else {
-            // Pick matching gender voice for selected locale if available
             val targetLang = when (settings.language) {
                 YasminLanguage.HINDI -> "hi"
                 else -> "en"
@@ -778,24 +872,30 @@ class VoiceManager(
         streamingSpeechInProgress = false
         streamingViaElevenLabs = false
         queuedUtterances.set(1)
+        val spoken = text.take(1800)
+        val uid = UUID.randomUUID().toString()
+        utteranceTextMap[uid] = spoken
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, settings.voiceVolume.coerceIn(0.1f, 1.0f))
         }
-        tts?.speak(text.take(1800), TextToSpeech.QUEUE_FLUSH, params, UUID.randomUUID().toString())
+        tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, uid)
     }
 
     private fun sanitizeForSpeech(text: String): String = text
         .replace(Regex("\\[\\[ACTION:[^\\]]+\\]\\]"), "")
+        .replace(Regex("\\[\\[SCREEN_STEP:[^\\]]+\\]\\]"), "")
+        .replace(Regex("\\[\\[REMEMBER_TASK:[^\\]]+\\]\\]"), "")
         .replace(Regex("```[\\s\\S]*?```"), "Code block ready.")
         .replace(Regex("[*#_`~>•]"), "")
         .replace(Regex("\\s+"), " ")
         .trim()
 
-    fun stopSpeaking(preserveLiveSession: Boolean = false) {
+    fun stopSpeaking(preserveLiveSession: Boolean = false, interrupted: Boolean = false) {
         liveAudioRecorder.stopBargeInMonitor()
         streamingSpeechInProgress = false
         streamingViaElevenLabs = false
         queuedUtterances.set(0)
+        utteranceTextMap.clear()
         androidTtsLipJob?.cancel()
         elevenLabsManager.stopPlayback()
         runCatching { tts?.stop() }
@@ -804,9 +904,13 @@ class VoiceManager(
             isLiveSessionActive = if (preserveLiveSession) _state.value.isLiveSessionActive else false,
             audioLevel = 0f
         )
-        avatarManager.updateLipSync(0f)
-        if (!_state.value.isListening) {
-            avatarManager.setState(AvatarState.IDLE, "Standing by")
+        if (interrupted) {
+            avatarManager.onSpeechInterrupted()
+        } else {
+            avatarManager.resetMouthToNeutral()
+            if (!_state.value.isListening) {
+                avatarManager.setState(AvatarState.IDLE, "Standing by")
+            }
         }
     }
 

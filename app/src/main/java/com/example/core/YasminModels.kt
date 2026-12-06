@@ -134,12 +134,41 @@ enum class OrbStyle(val label: String) {
 enum class HomeCharacterStyle(
     val jsKey: String,
     val label: String,
+    val outfitTitle: String,
     val subtitle: String
 ) {
-    CYBER_YASMIN("cyber", "Cyber Yasmin", "Holographic violet suit & neural tiara"),
-    DANCE_GOLD("dance", "Midnight Gold", "Black & gold shimmering stage style"),
-    CASUAL_HEADPHONES("casual", "Casual Glow", "Cozy cyan style & glowing headphones"),
-    BRIDAL_ROYAL("bridal", "Royal Crimson", "Festive crimson & gold ethnic couture")
+    CASUAL_GIRL("casual", "Casual Girl", "Modern Casual Outfit", "Pastel lavender denim top & soft wavy hair"),
+    TRADITIONAL_GIRL("traditional", "Traditional Girl", "Traditional Indian Outfit", "Royal teal & gold embroidered kurti with jhumkas"),
+    BRIDAL_GIRL("bridal", "Bridal Girl", "Red Bridal Lehenga", "Crimson & gold bridal lehenga with maang tikka"),
+    DANCE_GIRL("dance", "Dance Girl", "Black Sequin Lehenga", "Shimmering obsidian black & gold stage lehenga"),
+    HEADPHONES_GIRL("headphones", "Headphones Girl", "Neon Streetwear + Headphones", "Violet cyber jacket with glowing studio headphones"),
+    ELEGANT_GIRL("elegant", "Elegant Girl", "Premium Evening Gown", "Midnight velvet couture & luminous pearl jewelry")
+}
+
+enum class HomeVisualMode(val label: String, val subtitle: String) {
+    CHARACTER("Virtual Character", "Animated live female companion"),
+    ORB("AI Orb", "Classic glowing plasma orb"),
+    COMBINED("Combined Mode", "Virtual character & AI orb together")
+}
+
+enum class AvatarBackgroundStyle(val label: String) {
+    MIDNIGHT_AURA("Midnight Aura"),
+    COSMIC_VIOLET("Cosmic Violet"),
+    WARM_STUDIO("Warm Studio"),
+    EMERALD_GLOW("Emerald Glow"),
+    MINIMAL_OBSIDIAN("Minimal Obsidian")
+}
+
+enum class CharacterPosition(val label: String) {
+    CENTER("Center"),
+    LEFT("Left"),
+    RIGHT("Right")
+}
+
+enum class LipSyncQuality(val label: String, val frameDelayMs: Long) {
+    HIGH("High (60 FPS)", 16L),
+    BALANCED("Balanced (45 FPS)", 22L),
+    BATTERY_SAVER("Battery Saver (30 FPS)", 33L)
 }
 
 enum class AppThemeMode(val label: String) {
@@ -150,11 +179,13 @@ enum class AppThemeMode(val label: String) {
 
 enum class AvatarState(val jsKey: String, val displayLabel: String) {
     IDLE("idle", "Idle"),
+    GREETING("greeting", "Greeting"),
     LISTENING("listening", "Listening"),
     THINKING("thinking", "Thinking"),
     PROCESSING("processing", "Processing"),
     SPEAKING("speaking", "Speaking"),
     HAPPY("happy", "Happy"),
+    INTERRUPTED("interrupted", "Interrupted"),
     CONFUSED("confused", "Confused"),
     ERROR("error", "Error"),
     SLEEPING("sleeping", "Sleeping")
@@ -224,7 +255,25 @@ data class YasminSettings(
     val glowIntensity: Float = 0.85f,
     val autoSpeakReplies: Boolean = false,
     val orbStyle: OrbStyle = OrbStyle.CLASSIC,
-    val homeCharacter: HomeCharacterStyle = HomeCharacterStyle.CYBER_YASMIN,
+    val homeCharacter: HomeCharacterStyle = HomeCharacterStyle.HEADPHONES_GIRL,
+    val homeVisualMode: HomeVisualMode = HomeVisualMode.CHARACTER,
+    val characterAnimationEnabled: Boolean = true,
+    val characterSizeScale: Float = 1.0f,
+    val characterPosition: CharacterPosition = CharacterPosition.CENTER,
+    val avatarBackground: AvatarBackgroundStyle = AvatarBackgroundStyle.MIDNIGHT_AURA,
+    // Character Behavior
+    val autoGreetingEnabled: Boolean = true,
+    val eyeContactEnabled: Boolean = true,
+    val naturalBlinkingEnabled: Boolean = true,
+    val idleAnimationEnabled: Boolean = true,
+    val speakingGesturesEnabled: Boolean = true,
+    val facialExpressionsEnabled: Boolean = true,
+    // Voice Synchronization & Lip Sync
+    val lipSyncEnabled: Boolean = true,
+    val lipSyncQuality: LipSyncQuality = LipSyncQuality.HIGH,
+    val mouthSensitivity: Float = 1.05f,
+    val audioSyncEnabled: Boolean = true,
+    val speakingAnimationEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.MIDNIGHT,
     val reduceMotion: Boolean = false,
     // Voice Security (5-Sample Owner Voice Lock + Noise Filter)

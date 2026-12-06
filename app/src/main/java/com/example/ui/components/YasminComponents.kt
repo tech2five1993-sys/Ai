@@ -207,7 +207,8 @@ fun YasminPlasmaOrb(
         AvatarState.LISTENING -> TelemetryCyan to ElectricViolet
         AvatarState.SPEAKING -> Color(0xFFD946EF) to TelemetryCyan
         AvatarState.THINKING, AvatarState.PROCESSING -> PlasmaOrchid to Color(0xFF818CF8)
-        AvatarState.HAPPY -> EmeraldOnline to PlasmaOrchid
+        AvatarState.HAPPY, AvatarState.GREETING -> EmeraldOnline to PlasmaOrchid
+        AvatarState.INTERRUPTED -> Color(0xFF38BDF8) to PlasmaOrchid
         AvatarState.CONFUSED -> Color(0xFFFBBF24) to ElectricViolet
         AvatarState.ERROR -> NeonRoseError to Color(0xFFF43F5E)
         AvatarState.SLEEPING -> Color(0xFF5B21B6) to Color(0xFF312E81)

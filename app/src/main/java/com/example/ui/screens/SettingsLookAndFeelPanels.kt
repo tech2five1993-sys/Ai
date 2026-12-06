@@ -1,10 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,23 +13,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.ViewInAr
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,24 +37,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppThemeMode
+import com.example.core.AvatarBackgroundStyle
 import com.example.core.AvatarState
-import com.example.core.HomeCharacterStyle
+import com.example.core.CharacterPosition
+import com.example.core.HomeVisualMode
+import com.example.core.LipSyncQuality
 import com.example.core.OrbStyle
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.YasminGlowCard
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GlowingBorderColor
-import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
@@ -65,30 +62,129 @@ import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.YasminViewModel
 
 /**
- * Look & feel sub-screen matching screenshots 014156, 014206, 014210, 014235, 014239:
- * - Theme selector
- * - Orb style (opens 13-orb live preview studio)
- * - Home character (opens 3D character style selector)
- * - Reduce motion switch
+ * Comprehensive Phase 8 Look & Feel, Character Behavior, and Voice Lip-Sync Settings panel.
+ * Every toggle, slider, and selector persists cleanly in DataStore and drives live avatar rendering.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LookAndFeelSubPanel(
     viewModel: YasminViewModel,
     onOpenOrbStudio: () -> Unit,
+    onOpenCharacterStudio: () -> Unit,
     onOpen3DForge: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    var showHomeCharacterDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 1. LOOK & FEEL: Visual Mode, Character Picker, Size, Position, Background & Theme
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Palette, contentDescription = null, tint = PlasmaOrchid)
                 Spacer(Modifier.width(8.dp))
-                Text("Theme", style = MaterialTheme.typography.titleMedium, color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                Text("Look & Feel", style = MaterialTheme.typography.titleMedium, color = StarlightWhite, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(10.dp))
+
+            // Orb and Character Visual Mode (Phase 5)
+            Text("Orb & Character Mode", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HomeVisualMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.homeVisualMode == mode,
+                        onClick = { viewModel.updateSettings { it.copy(homeVisualMode = mode) } },
+                        label = { Text(mode.label) },
+                        modifier = Modifier.testTag("visual_mode_${mode.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            SettingsActionTile(
+                title = "Home Character",
+                subtitle = "${settings.homeCharacter.label} — ${settings.homeCharacter.outfitTitle}",
+                icon = Icons.Filled.Face,
+                badgeText = "6 Styles",
+                badgeColor = EmeraldOnline,
+                onClick = onOpenCharacterStudio,
+                testTag = "open_home_character_studio"
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingsActionTile(
+                title = "Orb Style",
+                subtitle = "${settings.orbStyle.label} (13 animated plasma styles)",
+                icon = Icons.Filled.AutoAwesome,
+                onClick = onOpenOrbStudio,
+                testTag = "open_orb_style_studio"
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingsActionTile(
+                title = "Avatar Studio (Forge)",
+                subtitle = "Full-screen avatar expressions & live lip-sync test",
+                icon = Icons.Filled.ViewInAr,
+                onClick = onOpen3DForge,
+                testTag = "look_feel_open_forge"
+            )
+
+            Spacer(Modifier.height(12.dp))
+            AvatarToggleRow(
+                title = "Character Animation",
+                subtitle = "Enable smooth real-time skeletal & facial animation",
+                checked = settings.characterAnimationEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(characterAnimationEnabled = v) } },
+                testTag = "toggle_character_animation"
+            )
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Character Size: ${(settings.characterSizeScale * 100).toInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = TelemetryCyan
+            )
+            Slider(
+                value = settings.characterSizeScale,
+                onValueChange = { s -> viewModel.updateSettings { it.copy(characterSizeScale = s) } },
+                valueRange = 0.75f..1.25f,
+                modifier = Modifier.testTag("slider_character_size")
+            )
+
+            Text("Character Position", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CharacterPosition.entries.forEach { pos ->
+                    FilterChip(
+                        selected = settings.characterPosition == pos,
+                        onClick = { viewModel.updateSettings { it.copy(characterPosition = pos) } },
+                        label = { Text(pos.label) },
+                        modifier = Modifier.testTag("char_pos_${pos.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("Background", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AvatarBackgroundStyle.entries.forEach { bg ->
+                    FilterChip(
+                        selected = settings.avatarBackground == bg,
+                        onClick = { viewModel.updateSettings { it.copy(avatarBackground = bg) } },
+                        label = { Text(bg.label) },
+                        modifier = Modifier.testTag("avatar_bg_${bg.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("App Theme", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+            Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -101,66 +197,164 @@ fun LookAndFeelSubPanel(
                     )
                 }
             }
+
+            Spacer(Modifier.height(8.dp))
+            AvatarToggleRow(
+                title = "Reduce Motion",
+                subtitle = "Gentler background particles & orb transitions",
+                checked = settings.reduceMotion,
+                onCheckedChange = { reduced -> viewModel.updateSettings { it.copy(reduceMotion = reduced) } },
+                testTag = "reduce_motion_switch"
+            )
         }
 
+        // 2. CHARACTER BEHAVIOR (Phase 8)
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
-            SettingsActionTile(
-                title = "Orb style",
-                subtitle = "${settings.orbStyle.label} (13 animated styles)",
-                icon = Icons.Filled.AutoAwesome,
-                onClick = onOpenOrbStudio,
-                testTag = "open_orb_style_studio"
-            )
-            Spacer(Modifier.height(10.dp))
-            SettingsActionTile(
-                title = "Home character",
-                subtitle = "${settings.homeCharacter.label} — ${settings.homeCharacter.subtitle}",
-                icon = Icons.Filled.Face,
-                onClick = { showHomeCharacterDialog = true },
-                testTag = "open_home_character_modal"
-            )
-            Spacer(Modifier.height(10.dp))
-            SettingsActionTile(
-                title = "3D Forge Studio",
-                subtitle = "Orbit, test lighting & expressions in 3D",
-                icon = Icons.Filled.ViewInAr,
-                onClick = onOpen3DForge,
-                testTag = "look_feel_open_forge"
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Reduce motion", style = MaterialTheme.typography.titleSmall, color = StarlightWhite)
-                    Text("Gentler orb and ring animations", style = MaterialTheme.typography.bodySmall, color = MistLavender)
-                }
-                Switch(
-                    checked = settings.reduceMotion,
-                    onCheckedChange = { reduced -> viewModel.updateSettings { it.copy(reduceMotion = reduced) } },
-                    modifier = Modifier.testTag("reduce_motion_switch")
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.SentimentSatisfiedAlt, contentDescription = null, tint = EmeraldOnline)
+                Spacer(Modifier.width(8.dp))
+                Text("Character Behavior", style = MaterialTheme.typography.titleMedium, color = StarlightWhite, fontWeight = FontWeight.Bold)
             }
+            Spacer(Modifier.height(10.dp))
+
+            AvatarToggleRow(
+                title = "Automatic Greeting",
+                subtitle = "Smile and wave hello when you open YASMIN",
+                checked = settings.autoGreetingEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(autoGreetingEnabled = v) } },
+                testTag = "toggle_auto_greeting"
+            )
+            AvatarToggleRow(
+                title = "Eye Contact",
+                subtitle = "Keep natural eye focus toward you during conversation",
+                checked = settings.eyeContactEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(eyeContactEnabled = v) } },
+                testTag = "toggle_eye_contact"
+            )
+            AvatarToggleRow(
+                title = "Natural Blinking",
+                subtitle = "Organic randomized blinking & smooth eyelids",
+                checked = settings.naturalBlinkingEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(naturalBlinkingEnabled = v) } },
+                testTag = "toggle_natural_blinking"
+            )
+            AvatarToggleRow(
+                title = "Idle Animation",
+                subtitle = "Gentle breathing, hair sway & relaxed micro-motion",
+                checked = settings.idleAnimationEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(idleAnimationEnabled = v) } },
+                testTag = "toggle_idle_animation"
+            )
+            AvatarToggleRow(
+                title = "Speaking Gestures",
+                subtitle = "Natural head & hand movement while speaking",
+                checked = settings.speakingGesturesEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(speakingGesturesEnabled = v) } },
+                testTag = "toggle_speaking_gestures"
+            )
+            AvatarToggleRow(
+                title = "Facial Expressions",
+                subtitle = "Real-time smile, listening, thinking & concerned expressions",
+                checked = settings.facialExpressionsEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(facialExpressionsEnabled = v) } },
+                testTag = "toggle_facial_expressions"
+            )
+        }
+
+        // 3. VOICE SYNCHRONIZATION & LIP SYNC (Phase 8)
+        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = TelemetryCyan)
+                Spacer(Modifier.width(8.dp))
+                Text("Voice Synchronization & Lip Sync", style = MaterialTheme.typography.titleMedium, color = StarlightWhite, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(10.dp))
+
+            AvatarToggleRow(
+                title = "Real-Time Lip Sync",
+                subtitle = "Phoneme-to-viseme mouth movement (A, E, I, O, U, M, F, V, W)",
+                checked = settings.lipSyncEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(lipSyncEnabled = v) } },
+                testTag = "toggle_lip_sync"
+            )
+            AvatarToggleRow(
+                title = "Audio Synchronization",
+                subtitle = "Lock visemes to live TTS word callbacks & audio clock",
+                checked = settings.audioSyncEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(audioSyncEnabled = v) } },
+                testTag = "toggle_audio_sync"
+            )
+            AvatarToggleRow(
+                title = "Speaking Animation",
+                subtitle = "Synchronized jaw, eyebrows & head rhythm while speaking",
+                checked = settings.speakingAnimationEnabled,
+                onCheckedChange = { v -> viewModel.updateSettings { it.copy(speakingAnimationEnabled = v) } },
+                testTag = "toggle_speaking_animation"
+            )
+
+            Spacer(Modifier.height(10.dp))
+            Text("Lip Sync Quality", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LipSyncQuality.entries.forEach { q ->
+                    FilterChip(
+                        selected = settings.lipSyncQuality == q,
+                        onClick = { viewModel.updateSettings { it.copy(lipSyncQuality = q) } },
+                        label = { Text(q.label) },
+                        modifier = Modifier.testTag("lipsync_quality_${q.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Mouth Movement Sensitivity: ${(settings.mouthSensitivity * 100).toInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = TelemetryCyan
+            )
+            Slider(
+                value = settings.mouthSensitivity,
+                onValueChange = { s -> viewModel.updateSettings { it.copy(mouthSensitivity = s) } },
+                valueRange = 0.60f..1.50f,
+                modifier = Modifier.testTag("slider_mouth_sensitivity")
+            )
         }
     }
+}
 
-    if (showHomeCharacterDialog) {
-        HomeCharacterModal(
-            current = settings.homeCharacter,
-            onSelect = { style ->
-                viewModel.updateSettings { it.copy(homeCharacter = style) }
-                showHomeCharacterDialog = false
-            },
-            onDismiss = { showHomeCharacterDialog = false }
+@Composable
+private fun AvatarToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = StarlightWhite)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MistLavender)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
         )
     }
 }
 
 /**
  * Full Orb Style picker screen with live Idle / Listening / Speaking preview
- * and a 2-column grid of all 13 procedural animated orbs!
+ * and a 2-column grid of all 13 procedural animated orbs (preserved intact!).
  */
 @Composable
 fun OrbStyleStudioSubPanel(viewModel: YasminViewModel) {
@@ -168,7 +362,6 @@ fun OrbStyleStudioSubPanel(viewModel: YasminViewModel) {
     var previewState by remember { mutableStateOf(AvatarState.IDLE) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Large Live Preview Card
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -205,7 +398,6 @@ fun OrbStyleStudioSubPanel(viewModel: YasminViewModel) {
             }
         }
 
-        // 2-Column Grid of all 13 Orb Styles
         val pairs = OrbStyle.entries.chunked(2)
         pairs.forEach { rowItems ->
             Row(
@@ -266,93 +458,6 @@ fun OrbStyleStudioSubPanel(viewModel: YasminViewModel) {
                 }
                 if (rowItems.size == 1) {
                     Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeCharacterModal(
-    current: HomeCharacterStyle,
-    onSelect: (HomeCharacterStyle) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.90f)
-                .border(1.dp, GlowingBorderColor, RoundedCornerShape(28.dp)),
-            shape = RoundedCornerShape(28.dp),
-            color = MidnightVelvet
-        ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    "Home character (3D Model)",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = StarlightWhite,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "Choose YASMIN's live 3D outfit & vibe shown on Home and Live Talk.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MistLavender
-                )
-
-                HomeCharacterStyle.entries.forEach { style ->
-                    val selected = style == current
-                    val swatchColor = when (style) {
-                        HomeCharacterStyle.CYBER_YASMIN -> ElectricViolet
-                        HomeCharacterStyle.DANCE_GOLD -> Color(0xFFFBBF24)
-                        HomeCharacterStyle.CASUAL_HEADPHONES -> TelemetryCyan
-                        HomeCharacterStyle.BRIDAL_ROYAL -> Color(0xFFFB7185)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) DeepRoyalContainer else AmethystSurface)
-                            .border(
-                                1.2.dp,
-                                if (selected) ElectricViolet else GlowingBorderColor.copy(alpha = 0.4f),
-                                RoundedCornerShape(18.dp)
-                            )
-                            .clickable { onSelect(style) }
-                            .padding(14.dp)
-                            .testTag("home_character_${style.jsKey}"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor.copy(alpha = 0.25f))
-                                .border(1.5.dp, swatchColor, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Face, contentDescription = null, tint = swatchColor)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(style.label, style = MaterialTheme.typography.titleSmall, color = StarlightWhite, fontWeight = FontWeight.SemiBold)
-                            Text(style.subtitle, style = MaterialTheme.typography.bodySmall, color = MistLavender)
-                        }
-                        if (selected) {
-                            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ElectricViolet)
-                        }
-                    }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Close", color = PlasmaOrchid)
-                    }
                 }
             }
         }

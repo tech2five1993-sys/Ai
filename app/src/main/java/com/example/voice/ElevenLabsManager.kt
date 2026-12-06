@@ -4,6 +4,9 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
+import com.example.avatar.PhonemeVisemeEngine
+import com.example.avatar.Viseme
+import com.example.avatar.VisemeFrame
 import com.example.core.DiagnosticCategory
 import com.example.core.DiagnosticsLogger
 import com.example.core.ProviderConnectionStatus
@@ -171,7 +174,10 @@ class ElevenLabsManager(
         speed: Float,
         volume: Float,
         scope: CoroutineScope,
+        mouthSensitivity: Float = 1.05f,
+        frameDelayMs: Long = 22L,
         onLipSync: (Float) -> Unit,
+        onViseme: ((VisemeFrame) -> Unit)? = null,
         onFallbackText: (String) -> Unit,
         onAllComplete: () -> Unit
     ) {
@@ -188,8 +194,11 @@ class ElevenLabsManager(
                             voiceId = voiceId,
                             speed = speed,
                             volume = volume,
+                            mouthSensitivity = mouthSensitivity,
+                            frameDelayMs = frameDelayMs,
                             scope = scope,
-                            onLipSync = onLipSync
+                            onLipSync = onLipSync,
+                            onViseme = onViseme
                         )
                         if (ok) {
                             playedAny = true
@@ -205,6 +214,7 @@ class ElevenLabsManager(
             } finally {
                 withContext(Dispatchers.Main) {
                     onLipSync(0f)
+                    onViseme?.invoke(VisemeFrame.NEUTRAL)
                     if (playedAny || !streamAcceptingMore) {
                         onAllComplete()
                     }
@@ -230,7 +240,10 @@ class ElevenLabsManager(
         speed: Float,
         volume: Float,
         scope: CoroutineScope,
+        mouthSensitivity: Float = 1.05f,
+        frameDelayMs: Long = 22L,
         onLipSync: (Float) -> Unit,
+        onViseme: ((VisemeFrame) -> Unit)? = null,
         onComplete: () -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val apiKey = securityManager.elevenLabsKey.value.trim()
@@ -242,7 +255,17 @@ class ElevenLabsManager(
             withContext(Dispatchers.Main) { onComplete() }
             return@withContext Result.success(Unit)
         }
-        val ok = synthesizeAndPlayBlocking(cleanText, voiceId, speed, volume, scope, onLipSync)
+        val ok = synthesizeAndPlayBlocking(
+            text = cleanText,
+            voiceId = voiceId,
+            speed = speed,
+            volume = volume,
+            mouthSensitivity = mouthSensitivity,
+            frameDelayMs = frameDelayMs,
+            scope = scope,
+            onLipSync = onLipSync,
+            onViseme = onViseme
+        )
         if (ok) {
             withContext(Dispatchers.Main) { onComplete() }
             Result.success(Unit)
@@ -256,8 +279,11 @@ class ElevenLabsManager(
         voiceId: String,
         speed: Float,
         volume: Float,
+        mouthSensitivity: Float,
+        frameDelayMs: Long,
         scope: CoroutineScope,
-        onLipSync: (Float) -> Unit
+        onLipSync: (Float) -> Unit,
+        onViseme: ((VisemeFrame) -> Unit)?
     ): Boolean {
         val apiKey = securityManager.elevenLabsKey.value.trim()
         if (apiKey.isBlank()) return false
@@ -297,7 +323,17 @@ class ElevenLabsManager(
             tempFile.writeBytes(bytes)
 
             try {
-                playMp3Blocking(tempFile, volume, scope, onLipSync)
+                playMp3Blocking(
+                    file = tempFile,
+                    spokenText = text,
+                    speed = speed,
+                    volume = volume,
+                    mouthSensitivity = mouthSensitivity,
+                    frameDelayMs = frameDelayMs,
+                    scope = scope,
+                    onLipSync = onLipSync,
+                    onViseme = onViseme
+                )
             } finally {
                 runCatching { tempFile.delete() }
             }
@@ -312,9 +348,14 @@ class ElevenLabsManager(
 
     private suspend fun playMp3Blocking(
         file: File,
+        spokenText: String,
+        speed: Float,
         volume: Float,
+        mouthSensitivity: Float,
+        frameDelayMs: Long,
         scope: CoroutineScope,
-        onLipSync: (Float) -> Unit
+        onLipSync: (Float) -> Unit,
+        onViseme: ((VisemeFrame) -> Unit)?
     ) = suspendCancellableCoroutine<Unit> { cont ->
         scope.launch(Dispatchers.Main) {
             try {
@@ -323,6 +364,7 @@ class ElevenLabsManager(
                     mediaPlayer?.stop()
                     mediaPlayer?.release()
                 }
+                val timeline = PhonemeVisemeEngine.sentenceToTimeline(spokenText, speed)
                 val player = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -335,11 +377,13 @@ class ElevenLabsManager(
                     setOnCompletionListener {
                         lipSyncJob?.cancel()
                         onLipSync(0f)
+                        onViseme?.invoke(VisemeFrame.NEUTRAL)
                         if (cont.isActive) cont.resume(Unit)
                     }
                     setOnErrorListener { _, _, _ ->
                         lipSyncJob?.cancel()
                         onLipSync(0f)
+                        onViseme?.invoke(VisemeFrame.NEUTRAL)
                         if (cont.isActive) cont.resume(Unit)
                         true
                     }
@@ -347,19 +391,26 @@ class ElevenLabsManager(
                     start()
                 }
                 mediaPlayer = player
+                val pollMs = frameDelayMs.coerceIn(16L, 40L)
                 lipSyncJob = scope.launch {
-                    var t = 0.0
                     while (isActive && mediaPlayer?.isPlaying == true) {
-                        val amp = ((sin(t * 14.0) * 0.35 + sin(t * 23.0) * 0.25 + 0.55)
-                            .coerceIn(0.1, 0.95)).toFloat()
-                        onLipSync(amp)
-                        t += 0.06
-                        delay(55)
+                        val dur = runCatching { player.duration }.getOrDefault(0).coerceAtLeast(1)
+                        val pos = runCatching { player.currentPosition }.getOrDefault(0).coerceIn(0, dur)
+                        val progress = pos.toFloat() / dur.toFloat()
+                        val viseme = PhonemeVisemeEngine.visemeAtNormalizedProgress(timeline, progress)
+                        val energy = if (viseme == Viseme.NEUTRAL) 0.04f else 0.88f
+                        val frame = VisemeFrame.fromViseme(viseme, energy = energy, sensitivity = mouthSensitivity)
+                        onLipSync(frame.jawOpen)
+                        onViseme?.invoke(frame)
+                        delay(pollMs)
                     }
                     onLipSync(0f)
+                    onViseme?.invoke(VisemeFrame.NEUTRAL)
                 }
                 cont.invokeOnCancellation {
                     lipSyncJob?.cancel()
+                    onLipSync(0f)
+                    onViseme?.invoke(VisemeFrame.NEUTRAL)
                     runCatching {
                         player.stop()
                         player.release()

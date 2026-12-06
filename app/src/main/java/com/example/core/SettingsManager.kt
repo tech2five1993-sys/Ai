@@ -44,6 +44,22 @@ class SettingsManager(private val context: Context) {
         val AUTO_SPEAK_REPLIES = booleanPreferencesKey("auto_speak_replies")
         val ORB_STYLE = stringPreferencesKey("orb_style")
         val HOME_CHARACTER = stringPreferencesKey("home_character")
+        val HOME_VISUAL_MODE = stringPreferencesKey("home_visual_mode")
+        val CHAR_ANIM_ENABLED = booleanPreferencesKey("char_anim_enabled")
+        val CHAR_SIZE_SCALE = floatPreferencesKey("char_size_scale")
+        val CHAR_POSITION = stringPreferencesKey("char_position")
+        val AVATAR_BG = stringPreferencesKey("avatar_bg")
+        val AUTO_GREETING = booleanPreferencesKey("auto_greeting")
+        val EYE_CONTACT = booleanPreferencesKey("eye_contact")
+        val NATURAL_BLINKING = booleanPreferencesKey("natural_blinking")
+        val IDLE_ANIMATION = booleanPreferencesKey("idle_animation")
+        val SPEAKING_GESTURES = booleanPreferencesKey("speaking_gestures")
+        val FACIAL_EXPRESSIONS = booleanPreferencesKey("facial_expressions")
+        val LIP_SYNC_ENABLED = booleanPreferencesKey("lip_sync_enabled")
+        val LIP_SYNC_QUALITY = stringPreferencesKey("lip_sync_quality")
+        val MOUTH_SENSITIVITY = floatPreferencesKey("mouth_sensitivity")
+        val AUDIO_SYNC_ENABLED = booleanPreferencesKey("audio_sync_enabled")
+        val SPEAKING_ANIM_ENABLED = booleanPreferencesKey("speaking_anim_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         val VOICE_LOCK_ENABLED = booleanPreferencesKey("voice_lock_enabled")
@@ -56,6 +72,18 @@ class SettingsManager(private val context: Context) {
         val CONNECT_PHONE_CALLS = booleanPreferencesKey("connect_phone_calls")
         val CONNECT_YOUTUBE = booleanPreferencesKey("connect_youtube")
         val CONNECTED_CUSTOM_PKGS = stringPreferencesKey("connected_custom_pkgs")
+    }
+
+    private fun resolveCharacterStyle(raw: String?): HomeCharacterStyle {
+        if (raw.isNullOrBlank()) return HomeCharacterStyle.HEADPHONES_GIRL
+        runCatching { return HomeCharacterStyle.valueOf(raw) }
+        return when (raw) {
+            "CYBER_YASMIN" -> HomeCharacterStyle.ELEGANT_GIRL
+            "DANCE_GOLD" -> HomeCharacterStyle.DANCE_GIRL
+            "CASUAL_HEADPHONES" -> HomeCharacterStyle.HEADPHONES_GIRL
+            "BRIDAL_ROYAL" -> HomeCharacterStyle.BRIDAL_GIRL
+            else -> HomeCharacterStyle.HEADPHONES_GIRL
+        }
     }
 
     private fun readSettings(prefs: Preferences): YasminSettings = YasminSettings(
@@ -92,8 +120,27 @@ class SettingsManager(private val context: Context) {
         autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
         orbStyle = prefs[Keys.ORB_STYLE]?.let { runCatching { OrbStyle.valueOf(it) }.getOrNull() }
             ?: OrbStyle.CLASSIC,
-        homeCharacter = prefs[Keys.HOME_CHARACTER]?.let { runCatching { HomeCharacterStyle.valueOf(it) }.getOrNull() }
-            ?: HomeCharacterStyle.CYBER_YASMIN,
+        homeCharacter = resolveCharacterStyle(prefs[Keys.HOME_CHARACTER]),
+        homeVisualMode = prefs[Keys.HOME_VISUAL_MODE]?.let { runCatching { HomeVisualMode.valueOf(it) }.getOrNull() }
+            ?: HomeVisualMode.CHARACTER,
+        characterAnimationEnabled = prefs[Keys.CHAR_ANIM_ENABLED] ?: true,
+        characterSizeScale = prefs[Keys.CHAR_SIZE_SCALE] ?: 1.0f,
+        characterPosition = prefs[Keys.CHAR_POSITION]?.let { runCatching { CharacterPosition.valueOf(it) }.getOrNull() }
+            ?: CharacterPosition.CENTER,
+        avatarBackground = prefs[Keys.AVATAR_BG]?.let { runCatching { AvatarBackgroundStyle.valueOf(it) }.getOrNull() }
+            ?: AvatarBackgroundStyle.MIDNIGHT_AURA,
+        autoGreetingEnabled = prefs[Keys.AUTO_GREETING] ?: true,
+        eyeContactEnabled = prefs[Keys.EYE_CONTACT] ?: true,
+        naturalBlinkingEnabled = prefs[Keys.NATURAL_BLINKING] ?: true,
+        idleAnimationEnabled = prefs[Keys.IDLE_ANIMATION] ?: true,
+        speakingGesturesEnabled = prefs[Keys.SPEAKING_GESTURES] ?: true,
+        facialExpressionsEnabled = prefs[Keys.FACIAL_EXPRESSIONS] ?: true,
+        lipSyncEnabled = prefs[Keys.LIP_SYNC_ENABLED] ?: true,
+        lipSyncQuality = prefs[Keys.LIP_SYNC_QUALITY]?.let { runCatching { LipSyncQuality.valueOf(it) }.getOrNull() }
+            ?: LipSyncQuality.HIGH,
+        mouthSensitivity = prefs[Keys.MOUTH_SENSITIVITY] ?: 1.05f,
+        audioSyncEnabled = prefs[Keys.AUDIO_SYNC_ENABLED] ?: true,
+        speakingAnimationEnabled = prefs[Keys.SPEAKING_ANIM_ENABLED] ?: true,
         themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
             ?: AppThemeMode.MIDNIGHT,
         reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
@@ -141,6 +188,22 @@ class SettingsManager(private val context: Context) {
             prefs[Keys.AUTO_SPEAK_REPLIES] = updated.autoSpeakReplies
             prefs[Keys.ORB_STYLE] = updated.orbStyle.name
             prefs[Keys.HOME_CHARACTER] = updated.homeCharacter.name
+            prefs[Keys.HOME_VISUAL_MODE] = updated.homeVisualMode.name
+            prefs[Keys.CHAR_ANIM_ENABLED] = updated.characterAnimationEnabled
+            prefs[Keys.CHAR_SIZE_SCALE] = updated.characterSizeScale.coerceIn(0.75f, 1.25f)
+            prefs[Keys.CHAR_POSITION] = updated.characterPosition.name
+            prefs[Keys.AVATAR_BG] = updated.avatarBackground.name
+            prefs[Keys.AUTO_GREETING] = updated.autoGreetingEnabled
+            prefs[Keys.EYE_CONTACT] = updated.eyeContactEnabled
+            prefs[Keys.NATURAL_BLINKING] = updated.naturalBlinkingEnabled
+            prefs[Keys.IDLE_ANIMATION] = updated.idleAnimationEnabled
+            prefs[Keys.SPEAKING_GESTURES] = updated.speakingGesturesEnabled
+            prefs[Keys.FACIAL_EXPRESSIONS] = updated.facialExpressionsEnabled
+            prefs[Keys.LIP_SYNC_ENABLED] = updated.lipSyncEnabled
+            prefs[Keys.LIP_SYNC_QUALITY] = updated.lipSyncQuality.name
+            prefs[Keys.MOUTH_SENSITIVITY] = updated.mouthSensitivity.coerceIn(0.6f, 1.5f)
+            prefs[Keys.AUDIO_SYNC_ENABLED] = updated.audioSyncEnabled
+            prefs[Keys.SPEAKING_ANIM_ENABLED] = updated.speakingAnimationEnabled
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.REDUCE_MOTION] = updated.reduceMotion
             prefs[Keys.VOICE_LOCK_ENABLED] = updated.voiceLockEnabled
