@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -54,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.automation.ScreenShareService
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.GlowStatusChip
 import com.example.ui.components.Yasmin3DAvatarView
@@ -85,6 +89,7 @@ fun LiveTalkScreen(
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
+    val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
 
     var show3DAvatar by rememberSaveable { mutableStateOf(true) }
     var autoStarted by rememberSaveable { mutableStateOf(false) }
@@ -94,6 +99,14 @@ fun LiveTalkScreen(
     ) { granted ->
         if (granted) {
             viewModel.startVoiceCapture(liveSession = true)
+        }
+    }
+
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            viewModel.startScreenShare(result.resultCode, result.data!!)
         }
     }
 
@@ -192,7 +205,40 @@ fun LiveTalkScreen(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            // Live Screen Share Toggle Row (so Yasmin can see screen & execute remembered tasks live)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = isScreenSharing,
+                    onClick = {
+                        if (isScreenSharing) {
+                            viewModel.stopScreenShare()
+                        } else {
+                            screenShareLauncher.launch(ScreenShareService.createCaptureIntent(context))
+                        }
+                    },
+                    modifier = Modifier.testTag("live_talk_screen_share_chip"),
+                    label = {
+                        Text(
+                            if (isScreenSharing) "Screen Share LIVE (Tap to Stop)"
+                            else "Share Screen with ${settings.assistantName}"
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isScreenSharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare,
+                            contentDescription = null,
+                            tint = if (isScreenSharing) EmeraldOnline else TelemetryCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             // Main Stage: Full Talking 3D Model OR Selected Animated Orb
             Box(

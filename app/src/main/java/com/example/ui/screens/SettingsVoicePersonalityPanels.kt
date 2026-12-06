@@ -24,11 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SentimentVerySatisfied
@@ -38,9 +40,12 @@ import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -48,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +71,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.PersonalityMode
 import com.example.core.ResponseStyle
+import com.example.core.VoiceGender
 import com.example.core.VoicePreset
 import com.example.core.YasminLanguage
 import com.example.ui.components.YasminGlowCard
@@ -72,8 +79,8 @@ import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.AmethystSurfaceHigh
 import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GlowingBorderColor
-import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
@@ -87,9 +94,29 @@ fun VoiceAndLanguageSubPanel(
     onOpenPersonalityScreen: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val elevenVoices by viewModel.elevenLabsVoices.collectAsStateWithLifecycle()
+    val isLoadingEleven by viewModel.isLoadingElevenLabsVoices.collectAsStateWithLifecycle()
+    val elevenStatus by viewModel.elevenLabsVoicesStatus.collectAsStateWithLifecycle()
+    val elevenKey by viewModel.elevenLabsKey.collectAsStateWithLifecycle()
+    val systemVoices by viewModel.systemTtsVoices.collectAsStateWithLifecycle()
+
     var showAssistantNameDialog by remember { mutableStateOf(false) }
     var showVoicePickerModal by remember { mutableStateOf(false) }
     var wakeWordDraft by remember(settings.wakeWord) { mutableStateOf(settings.wakeWord) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshSystemTtsVoices()
+    }
+
+    val genderFilter = settings.voiceGenderFilter
+    val filteredEleven = remember(elevenVoices, genderFilter) {
+        if (genderFilter == VoiceGender.ALL) elevenVoices
+        else elevenVoices.filter { it.gender == genderFilter }
+    }
+    val filteredSystem = remember(systemVoices, genderFilter) {
+        if (genderFilter == VoiceGender.ALL) systemVoices
+        else systemVoices.filter { it.gender == genderFilter }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Identity & Personality group
@@ -141,34 +168,63 @@ fun VoiceAndLanguageSubPanel(
             }
         }
 
-        // HOW SHE SOUNDS group (matching screenshot 014044)
+        // MALE & FEMALE MULTI-VOICE CONTROLS
         Text(
-            "HOW SHE SOUNDS",
+            "MALE & FEMALE VOICE ENGINE",
             style = MaterialTheme.typography.labelMedium,
             color = MistLavender,
             modifier = Modifier.padding(start = 6.dp)
         )
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Filter Voices by Gender (Male / Female)",
+                style = MaterialTheme.typography.labelMedium,
+                color = TelemetryCyan
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VoiceGender.entries.forEach { gender ->
+                    FilterChip(
+                        selected = genderFilter == gender,
+                        onClick = { viewModel.updateSettings { it.copy(voiceGenderFilter = gender) } },
+                        label = { Text(gender.label) },
+                        modifier = Modifier.testTag("gender_filter_${gender.name.lowercase()}")
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
             SettingsActionTile(
-                title = "Voice",
-                subtitle = "${settings.selectedVoice.displayName} · ${settings.selectedVoice.trait} (14 voices with preview)",
+                title = "Gemini / Groq Built-in Voices",
+                subtitle = "${settings.selectedVoice.displayName} · ${settings.selectedVoice.trait} (14 Male & Female voices)",
                 icon = Icons.Filled.RecordVoiceOver,
                 onClick = { showVoicePickerModal = true },
                 testTag = "open_14_voice_modal"
             )
+
             Spacer(Modifier.height(12.dp))
             Text(
-                "Speech speed: ${"%.2f".format(settings.speechSpeed)}x",
+                "Speech Speed (Rate): ${"%.2f".format(settings.speechSpeed)}x",
                 style = MaterialTheme.typography.labelSmall,
                 color = TelemetryCyan
             )
             Slider(
                 value = settings.speechSpeed,
                 onValueChange = { v -> viewModel.updateSettings { it.copy(speechSpeed = v) } },
-                valueRange = 0.7f..1.6f
+                valueRange = 0.65f..1.65f
             )
             Text(
-                "Voice volume: ${(settings.voiceVolume * 100).toInt()}%",
+                "Voice Pitch: ${"%.2f".format(settings.voicePitch)}x",
+                style = MaterialTheme.typography.labelSmall,
+                color = TelemetryCyan
+            )
+            Slider(
+                value = settings.voicePitch,
+                onValueChange = { v -> viewModel.updateSettings { it.copy(voicePitch = v) } },
+                valueRange = 0.65f..1.45f
+            )
+            Text(
+                "Voice Volume: ${(settings.voiceVolume * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
                 color = TelemetryCyan
             )
@@ -177,6 +233,184 @@ fun VoiceAndLanguageSubPanel(
                 onValueChange = { v -> viewModel.updateSettings { it.copy(voiceVolume = v) } },
                 valueRange = 0.2f..1.0f
             )
+        }
+
+        // ELEVENLABS LIVE VOICES (GET /v1/voices · Male & Female · Multilingual v2)
+        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "ElevenLabs Neural Voices",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = StarlightWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Hindi & English Multilingual v2 (${filteredEleven.size} voices)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MistLavender
+                    )
+                }
+                Switch(
+                    checked = settings.elevenLabsEnabled,
+                    enabled = elevenKey.isNotBlank(),
+                    onCheckedChange = { enabled ->
+                        viewModel.updateSettings { it.copy(elevenLabsEnabled = enabled) }
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { viewModel.fetchElevenLabsVoices() },
+                enabled = !isLoadingEleven,
+                modifier = Modifier.fillMaxWidth().testTag("fetch_elevenlabs_voices_btn")
+            ) {
+                if (isLoadingEleven) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetching live voices...")
+                } else {
+                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetch Live Voices from ElevenLabs API")
+                }
+            }
+            if (!elevenStatus.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(elevenStatus!!, style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                filteredEleven.take(12).forEach { voice ->
+                    val isSelected = settings.elevenLabsEnabled && settings.elevenLabsVoiceId == voice.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) DeepRoyalContainer.copy(alpha = 0.85f) else AmethystSurfaceHigh.copy(alpha = 0.55f))
+                            .clickable {
+                                viewModel.updateSettings {
+                                    it.copy(
+                                        elevenLabsEnabled = elevenKey.isNotBlank(),
+                                        elevenLabsVoiceId = voice.id,
+                                        elevenLabsVoiceName = "${voice.name} (${voice.gender.label})"
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF432F7A))
+                                .clickable { viewModel.previewElevenLabsVoice(voice) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Test ${voice.name}", tint = PlasmaOrchid, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${voice.name} · ${voice.gender.label}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = StarlightWhite,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "${voice.style} · ${voice.accent}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MistLavender
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = EmeraldOnline, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // SYSTEM HINDI (hi-IN) & ENGLISH (en-IN) MALE/FEMALE NEURAL VOICES
+        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Android Hindi & English Voices",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = StarlightWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "hi-IN & en-IN Male/Female system voices (${filteredSystem.size} found)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MistLavender
+                    )
+                }
+                IconButton(onClick = { viewModel.refreshSystemTtsVoices() }) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh voices", tint = PlasmaOrchid)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (filteredSystem.isEmpty()) {
+                Text(
+                    "Default system voice active. Phone Settings -> Text-to-Speech mein Hindi/English voice pack install kar sakte hain.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MistLavender
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    filteredSystem.take(12).forEach { sv ->
+                        val isSelected = !settings.elevenLabsEnabled && settings.selectedSystemVoiceName == sv.voiceName
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) DeepRoyalContainer.copy(alpha = 0.85f) else AmethystSurfaceHigh.copy(alpha = 0.55f))
+                                .clickable {
+                                    viewModel.updateSettings {
+                                        it.copy(
+                                            elevenLabsEnabled = false,
+                                            selectedSystemVoiceName = sv.voiceName
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF432F7A))
+                                    .clickable { viewModel.previewSystemVoice(sv) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Test ${sv.displayName}", tint = TelemetryCyan, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(sv.displayName, style = MaterialTheme.typography.bodySmall, color = StarlightWhite, fontWeight = FontWeight.Medium)
+                                Text(if (sv.isNetwork) "HD Neural (Online)" else "Instant Offline Voice", style = MaterialTheme.typography.labelSmall, color = MistLavender)
+                            }
+                            if (isSelected) {
+                                Icon(Icons.Filled.Check, contentDescription = "Selected", tint = EmeraldOnline, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // LISTENING group
@@ -280,9 +514,16 @@ fun VoiceAndLanguageSubPanel(
     if (showVoicePickerModal) {
         VoicePickerModal(
             currentVoice = settings.selectedVoice,
+            initialGenderFilter = settings.voiceGenderFilter,
             onPreview = { preset -> viewModel.previewVoicePreset(preset) },
             onSelect = { preset ->
-                viewModel.updateSettings { it.copy(selectedVoice = preset) }
+                viewModel.updateSettings {
+                    it.copy(
+                        selectedVoice = preset,
+                        selectedSystemVoiceName = "",
+                        elevenLabsEnabled = false
+                    )
+                }
                 showVoicePickerModal = false
             },
             onDismiss = {
@@ -294,16 +535,22 @@ fun VoiceAndLanguageSubPanel(
 }
 
 /**
- * Exact 14-Voice Modal matching screenshots 014109 & 014113 with circular Play buttons.
+ * 14-Voice Modal with Male & Female filter chips + circular Play preview buttons.
  */
 @Composable
 fun VoicePickerModal(
     currentVoice: VoicePreset,
+    initialGenderFilter: VoiceGender = VoiceGender.ALL,
     onPreview: (VoicePreset) -> Unit,
     onSelect: (VoicePreset) -> Unit,
     onDismiss: () -> Unit
 ) {
     var pendingVoice by remember { mutableStateOf(currentVoice) }
+    var modalFilter by remember { mutableStateOf(initialGenderFilter) }
+    val visiblePresets = remember(modalFilter) {
+        if (modalFilter == VoiceGender.ALL) VoicePreset.entries
+        else VoicePreset.entries.filter { it.gender == modalFilter }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -312,31 +559,41 @@ fun VoicePickerModal(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.90f)
-                .heightIn(max = 620.dp)
+                .heightIn(max = 640.dp)
                 .border(1.dp, GlowingBorderColor, RoundedCornerShape(28.dp)),
             shape = RoundedCornerShape(28.dp),
             color = Color(0xFF211847)
         ) {
             Column(modifier = Modifier.padding(22.dp)) {
                 Text(
-                    text = "Voice",
+                    text = "Voice (Male & Female)",
                     style = MaterialTheme.typography.headlineSmall,
                     color = StarlightWhite,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Tap play to hear each voice, then pick your favourite.",
+                    text = "Tap play to preview any Male or Female voice, then pick your favourite.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MistLavender
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VoiceGender.entries.forEach { g ->
+                        FilterChip(
+                            selected = modalFilter == g,
+                            onClick = { modalFilter = g },
+                            label = { Text(g.label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(VoicePreset.entries) { preset ->
+                    items(visiblePresets) { preset ->
                         val selected = preset == pendingVoice
                         Row(
                             modifier = Modifier
@@ -419,7 +676,7 @@ fun VoicePickerModal(
 }
 
 /**
- * Full-screen 11-Personality Selector matching screenshots 013957 & 014001.
+ * Full-screen 11-Personality Selector.
  */
 @Composable
 fun PersonalityPickerSubPanel(viewModel: YasminViewModel) {
@@ -489,7 +746,6 @@ fun PersonalityPickerSubPanel(viewModel: YasminViewModel) {
             }
         }
 
-        // Custom Personality Prompt Card
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
             Text("Create your custom personality", style = MaterialTheme.typography.titleSmall, color = StarlightWhite, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))

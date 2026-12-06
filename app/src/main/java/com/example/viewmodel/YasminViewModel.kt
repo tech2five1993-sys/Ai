@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
@@ -11,7 +12,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.YasminAppContainer
+import com.example.ai.ScreenTaskExecutor
+import com.example.automation.InstalledAppInfo
+import com.example.automation.ScreenShareService
 import com.example.automation.SystemPermissionStatus
+import com.example.automation.YasminAccessibilityService
 import com.example.avatar.AvatarSnapshot
 import com.example.core.AvatarState
 import com.example.core.BroadcastRoomState
@@ -26,7 +31,12 @@ import com.example.core.YasminSettings
 import com.example.data.ConversationEntity
 import com.example.data.MemoryEntity
 import com.example.data.MessageEntity
+import com.example.voice.ElevenLabsVoicePreset
+import com.example.voice.OwnerVoiceprint
+import com.example.voice.SystemTtsVoiceItem
+import com.example.voice.VoiceFeatureProfile
 import com.example.voice.VoiceUiSnapshot
+import com.example.voice.VoiceprintAnalyzer
 import com.example.voice.YasminVoiceForegroundService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,9 +49,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class VoiceEnrollmentUiState(
+    val recordedCount: Int = 0,
+    val isRecording: Boolean = false,
+    val liveAmplitude: Float = 0f,
+    val statusMessage: String = "",
+    val isError: Boolean = false
+)
 
 data class ChatUiState(
     val activeConversationId: Long? = null,
@@ -65,7 +84,7 @@ data class ProvidersHealthState(
     ),
     val elevenLabs: ProviderHealth = ProviderHealth(
         ProviderConnectionStatus.DISCONNECTED,
-        "Optional — 14 built-in voices active"
+        "Optional — Male & Female voices active"
     ),
     val isTestingGemini: Boolean = false,
     val isTestingGroq: Boolean = false,
@@ -95,11 +114,41 @@ class YasminViewModel(
 
     val avatarSnapshot: StateFlow<AvatarSnapshot> = container.avatarManager.snapshot
     val voiceState: StateFlow<VoiceUiSnapshot> = container.voiceManager.state
+    val systemTtsVoices: StateFlow<List<SystemTtsVoiceItem>> = container.voiceManager.systemVoices
+    val elevenLabsVoices: StateFlow<List<ElevenLabsVoicePreset>> = container.elevenLabsManager.availableVoices
     val broadcastRoomState: StateFlow<BroadcastRoomState> = container.broadcastRoomManager.roomState
     val geminiApiKey: StateFlow<String> = container.securityManager.geminiApiKey
     val groqKeys: StateFlow<List<String>> = container.securityManager.groqKeys
     val elevenLabsKey: StateFlow<String> = container.securityManager.elevenLabsKey
     val activeGroqKeyIndex: StateFlow<Int> = container.groqManager.activeKeyIndex
+
+    private val _isLoadingElevenLabsVoices = MutableStateFlow(false)
+    val isLoadingElevenLabsVoices: StateFlow<Boolean> = _isLoadingElevenLabsVoices.asStateFlow()
+
+    private val _elevenLabsVoicesStatus = MutableStateFlow<String?>(null)
+    val elevenLabsVoicesStatus: StateFlow<String?> = _elevenLabsVoicesStatus.asStateFlow()
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+
+    val isScreenSharing: StateFlow<Boolean> = ScreenShareService.isSharing
+    val latestSharedScreen: StateFlow<Bitmap?> = ScreenShareService.latestPreview
+    val screenShareStatus: StateFlow<String> = ScreenShareService.statusMessage
+    val accessibilityActive: StateFlow<Boolean> = YasminAccessibilityService.isRunning
+
+    private val _isRunningScreenTask = MutableStateFlow(false)
+    val isRunningScreenTask: StateFlow<Boolean> = _isRunningScreenTask.asStateFlow()
+
+    private val _screenTaskStatus = MutableStateFlow<String?>(null)
+    val screenTaskStatus: StateFlow<String?> = _screenTaskStatus.asStateFlow()
+
+    val savedScreenTasks: StateFlow<List<MemoryEntity>> = memories
+        .map { list -> list.filter { ScreenTaskExecutor.isScreenTaskMemory(it) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _voiceEnrollment = MutableStateFlow(VoiceEnrollmentUiState())
+    val voiceEnrollment: StateFlow<VoiceEnrollmentUiState> = _voiceEnrollment.asStateFlow()
+    private val collectedVoiceProfiles = mutableListOf<VoiceFeatureProfile>()
 
     private val _chatState = MutableStateFlow(ChatUiState())
     val chatState: StateFlow<ChatUiState> = _chatState.asStateFlow()
@@ -129,6 +178,15 @@ class YasminViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            settings.collect { current ->
+                if (!_voiceEnrollment.value.isRecording && collectedVoiceProfiles.isEmpty()) {
+                    _voiceEnrollment.value = _voiceEnrollment.value.copy(
+                        recordedCount = current.enrolledVoiceSamplesCount
+                    )
+                }
+            }
+        }
         refreshInitialProviderStatuses()
     }
 
@@ -139,8 +197,10 @@ class YasminViewModel(
         _providersHealth.value = _providersHealth.value.copy(
             gemini = if (hasCustomGemini) {
                 ProviderHealth(ProviderConnectionStatus.READY, "Your encrypted Gemini API key saved · Gemini 3.8 Live ready")
-            } else {
+            } else if (container.geminiManager.isFirebaseAvailable()) {
                 ProviderHealth(ProviderConnectionStatus.READY, "Built-in Gemini 3.8 Live ready (or paste your key below)")
+            } else {
+                ProviderHealth(ProviderConnectionStatus.DISCONNECTED, "Standalone APK — paste your free Gemini API key below")
             },
             groq = if (hasGroq) {
                 ProviderHealth(ProviderConnectionStatus.READY, "${container.securityManager.groqKeys.value.size} encrypted key(s) ready")
@@ -150,7 +210,7 @@ class YasminViewModel(
             elevenLabs = if (hasEleven) {
                 ProviderHealth(ProviderConnectionStatus.READY, "Encrypted ElevenLabs key ready")
             } else {
-                ProviderHealth(ProviderConnectionStatus.DISCONNECTED, "Optional — 14 built-in voices active")
+                ProviderHealth(ProviderConnectionStatus.DISCONNECTED, "Optional — Male & Female voices active")
             }
         )
     }
@@ -290,26 +350,28 @@ class YasminViewModel(
                 errorBanner = null
             )
 
-            val useInstantStreamingSpeech = !currentSettings.elevenLabsEnabled
+            // Ultra-fast sentence-by-sentence streaming speech works for BOTH Android TTS and ElevenLabs
+            val useInstantStreamingSpeech = true
             val speechBuffer = StringBuilder()
             var spokenFirstClause = false
-            if (useInstantStreamingSpeech) {
-                container.voiceManager.beginStreamingSpeech(currentSettings)
-            }
+            container.voiceManager.beginStreamingSpeech(currentSettings)
 
             try {
+                val liveScreenBmp = if (ScreenShareService.isSharing.value) {
+                    ScreenShareService.captureLatestBitmapCopy()
+                } else null
                 val result = container.aiBrainManager.generateLiveAudioReply(
                     wavAudioBytes = wavBytes,
                     settings = currentSettings,
                     historyMessages = existingMessages,
+                    sharedScreenBitmap = liveScreenBmp,
+                    savedScreenTasks = savedScreenTasks.value,
                     onDelta = { delta ->
-                        if (useInstantStreamingSpeech) {
-                            speechBuffer.append(delta)
-                            val chunkToSpeak = extractSpeakableClause(speechBuffer, !spokenFirstClause)
-                            if (chunkToSpeak != null) {
-                                spokenFirstClause = true
-                                container.voiceManager.enqueueStreamingSentence(chunkToSpeak)
-                            }
+                        speechBuffer.append(delta)
+                        val chunkToSpeak = extractSpeakableClause(speechBuffer, !spokenFirstClause)
+                        if (chunkToSpeak != null) {
+                            spokenFirstClause = true
+                            container.voiceManager.enqueueStreamingSentence(chunkToSpeak)
                         }
                     },
                     onStreamChunk = { partial ->
@@ -320,13 +382,11 @@ class YasminViewModel(
                     }
                 )
 
-                if (useInstantStreamingSpeech) {
-                    val tail = speechBuffer.toString().trim()
-                    if (tail.isNotEmpty()) {
-                        container.voiceManager.enqueueStreamingSentence(tail)
-                    }
-                    container.voiceManager.finishStreamingSpeech()
+                val tail = speechBuffer.toString().trim()
+                if (tail.isNotEmpty()) {
+                    container.voiceManager.enqueueStreamingSentence(tail)
                 }
+                container.voiceManager.finishStreamingSpeech()
 
                 container.memoryManager.appendMessage(
                     conversationId = convId,
@@ -335,28 +395,59 @@ class YasminViewModel(
                     providerUsed = result.providerUsed
                 )
 
+                // Save remembered task if user taught one via voice
+                result.rememberedTask?.let { (taskTitle, taskSteps) ->
+                    saveScreenTask(taskTitle, taskSteps)
+                }
+
+                // Execute visual screen steps if Screen Sharing is active
+                var autoActionStatus: String? = null
+                if (result.screenSteps.isNotEmpty()) {
+                    val logs = ScreenTaskExecutor.executeSteps(
+                        steps = result.screenSteps,
+                        settings = currentSettings,
+                        automationManager = container.automationManager
+                    )
+                    autoActionStatus = logs.joinToString(" · ")
+                    _screenTaskStatus.value = autoActionStatus
+                }
+
+                val action = result.plannedAction
+                var pendingActionForConfirm: PlannedAction? = null
+                if (action != null) {
+                    if (!action.requiresConfirmation) {
+                        autoActionStatus = container.automationManager.executeConfirmedAction(action, currentSettings)
+                        container.memoryManager.appendMessage(
+                            conversationId = convId,
+                            role = "action",
+                            content = "Auto Action (${action.actionType} → ${action.target}): $autoActionStatus",
+                            providerUsed = "Connected Apps"
+                        )
+                    } else {
+                        pendingActionForConfirm = action
+                    }
+                }
+
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
+                    pendingAction = pendingActionForConfirm,
+                    statusBanner = autoActionStatus ?: _chatState.value.statusBanner,
                     lastVoiceReply = result.replyText
                 )
-
-                if (!useInstantStreamingSpeech) {
-                    container.voiceManager.speak(result.replyText, currentSettings)
-                }
             } catch (e: TimeoutCancellationException) {
-                if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
+                container.voiceManager.finishStreamingSpeech()
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
-                    errorBanner = "Gemini 3.8 Live timed out. Check Settings -> Problem Diagnostics."
+                    errorBanner = "Gemini 3.8 Live timed out. Check Settings -> Logs."
                 )
             } catch (e: CancellationException) {
-                if (useInstantStreamingSpeech) container.voiceManager.stopSpeaking(preserveLiveSession = false)
+                container.voiceManager.stopSpeaking(preserveLiveSession = false)
                 _chatState.value = _chatState.value.copy(isGenerating = false, streamingReply = "")
                 throw e
             } catch (e: Exception) {
-                if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
+                container.voiceManager.finishStreamingSpeech()
                 val msg = e.localizedMessage ?: "Gemini 3.8 Live connection failed."
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
@@ -412,7 +503,8 @@ class YasminViewModel(
                 streamingReply = ""
             )
 
-            val useInstantStreamingSpeech = liveVoiceMode && !currentSettings.elevenLabsEnabled
+            // Sentence-by-sentence streaming TTS for BOTH Android TTS & ElevenLabs
+            val useInstantStreamingSpeech = liveVoiceMode || speakAfterReply || currentSettings.autoSpeakReplies
             val speechBuffer = StringBuilder()
             var spokenFirstClause = false
             if (useInstantStreamingSpeech) {
@@ -420,12 +512,21 @@ class YasminViewModel(
             }
 
             try {
+                // Auto-remember any screen task the user teaches ("yaad rakhna... baad mein kar dena")
+                ScreenTaskExecutor.detectRememberTaskIntent(effectivePrompt)?.let { (title, steps) ->
+                    saveScreenTask(title, steps)
+                }
                 val bitmap = attachedUri?.let { loadScaledBitmap(it) }
+                val sharedScreenBmp = if (bitmap == null && ScreenShareService.isSharing.value) {
+                    ScreenShareService.captureLatestBitmapCopy()
+                } else null
                 val result = container.aiBrainManager.generateReply(
                     prompt = effectivePrompt,
                     settings = currentSettings,
                     historyMessages = existingMessages,
                     attachedImage = bitmap,
+                    sharedScreenBitmap = sharedScreenBmp,
+                    savedScreenTasks = savedScreenTasks.value,
                     liveVoiceMode = liveVoiceMode,
                     onDelta = { delta ->
                         if (useInstantStreamingSpeech) {
@@ -463,23 +564,47 @@ class YasminViewModel(
                     providerUsed = result.providerUsed
                 )
 
+                var autoActionStatus: String? = null
+                if (result.screenSteps.isNotEmpty()) {
+                    val logs = ScreenTaskExecutor.executeSteps(
+                        steps = result.screenSteps,
+                        settings = currentSettings,
+                        automationManager = container.automationManager
+                    )
+                    autoActionStatus = logs.joinToString(" · ")
+                    _screenTaskStatus.value = autoActionStatus
+                }
+
+                val action = result.plannedAction
+                var pendingActionForConfirm: PlannedAction? = null
+                if (action != null) {
+                    if (!action.requiresConfirmation) {
+                        autoActionStatus = container.automationManager.executeConfirmedAction(action, currentSettings)
+                        container.memoryManager.appendMessage(
+                            conversationId = convId,
+                            role = "action",
+                            content = "Auto Action (${action.actionType} → ${action.target}): $autoActionStatus",
+                            providerUsed = "Connected Apps"
+                        )
+                    } else {
+                        pendingActionForConfirm = action
+                    }
+                }
+
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
-                    pendingAction = result.plannedAction,
+                    pendingAction = pendingActionForConfirm,
+                    statusBanner = autoActionStatus ?: _chatState.value.statusBanner,
                     lastVoiceReply = result.replyText
                 )
-
-                if (!useInstantStreamingSpeech && (speakAfterReply || liveVoiceMode || currentSettings.autoSpeakReplies)) {
-                    container.voiceManager.speak(result.replyText, currentSettings)
-                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI generation timed out", e)
                 if (useInstantStreamingSpeech) container.voiceManager.finishStreamingSpeech()
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
-                    errorBanner = "Response timed out. Check Settings -> Problem Diagnostics."
+                    errorBanner = "Response timed out. Check Settings -> Logs."
                 )
             } catch (e: CancellationException) {
                 if (useInstantStreamingSpeech) container.voiceManager.stopSpeaking(preserveLiveSession = false)
@@ -499,15 +624,16 @@ class YasminViewModel(
 
     private fun extractSpeakableClause(buffer: StringBuilder, isFirstClause: Boolean): String? {
         val text = buffer.toString()
+        // Flush on sentence boundaries (. ! ? । newline) as soon as >= 6 chars are ready (<1s latency)
         val endIdx = text.indexOfFirst { it == '.' || it == '!' || it == '?' || it == '।' || it == '\n' }
-        if (endIdx >= 8) {
+        if (endIdx >= 6) {
             val clause = text.substring(0, endIdx + 1).trim()
             buffer.delete(0, endIdx + 1)
             return clause
         }
-        if (isFirstClause && text.length >= 38) {
+        if (isFirstClause && text.length >= 28) {
             val commaIdx = text.indexOfFirst { it == ',' || it == ';' || it == ':' }
-            if (commaIdx >= 16) {
+            if (commaIdx >= 12) {
                 val clause = text.substring(0, commaIdx + 1).trim()
                 buffer.delete(0, commaIdx + 1)
                 return clause
@@ -532,7 +658,7 @@ class YasminViewModel(
         val action = _chatState.value.pendingAction ?: return
         viewModelScope.launch {
             container.avatarManager.setState(AvatarState.PROCESSING, "Executing action...")
-            val resultText = container.automationManager.executeConfirmedAction(action)
+            val resultText = container.automationManager.executeConfirmedAction(action, settings.value)
             val convId = _activeConversationId.value
             if (convId != null) {
                 container.memoryManager.appendMessage(
@@ -585,7 +711,10 @@ class YasminViewModel(
             }
         } else {
             container.voiceManager.startDirectLiveAudioListening(
-                settings = settings.value
+                settings = settings.value,
+                onBargeIn = {
+                    activeGenerationJob?.cancel()
+                }
             ) { wavBytes ->
                 sendLiveAudioPrompt(wavBytes)
             }
@@ -730,6 +859,193 @@ class YasminViewModel(
         previewVoicePreset(settings.value.selectedVoice)
     }
 
+    fun refreshSystemTtsVoices() {
+        container.voiceManager.refreshSystemVoices()
+    }
+
+    fun previewSystemVoice(voice: SystemTtsVoiceItem) {
+        container.voiceManager.previewSystemVoice(voice, settings.value)
+    }
+
+    fun previewElevenLabsVoice(voice: ElevenLabsVoicePreset) {
+        container.voiceManager.previewElevenLabsVoice(voice, settings.value)
+    }
+
+    fun fetchElevenLabsVoices() {
+        viewModelScope.launch {
+            _isLoadingElevenLabsVoices.value = true
+            _elevenLabsVoicesStatus.value = "Fetching Male & Female voices from ElevenLabs..."
+            val result = container.elevenLabsManager.fetchVoices()
+            result.onSuccess { list ->
+                _elevenLabsVoicesStatus.value = "Loaded ${list.size} ElevenLabs voices (Male & Female)"
+            }.onFailure { err ->
+                _elevenLabsVoicesStatus.value = err.localizedMessage ?: "Failed to fetch ElevenLabs voices"
+            }
+            _isLoadingElevenLabsVoices.value = false
+        }
+    }
+
+    // 5-Sample Owner Voice Enrollment & Voice Lock Security
+    fun recordNextVoiceSample() {
+        if (_voiceEnrollment.value.isRecording) return
+        if (collectedVoiceProfiles.size >= 5) {
+            collectedVoiceProfiles.clear()
+        }
+        val nextNum = collectedVoiceProfiles.size + 1
+        _voiceEnrollment.value = VoiceEnrollmentUiState(
+            recordedCount = collectedVoiceProfiles.size,
+            isRecording = true,
+            liveAmplitude = 0f,
+            statusMessage = "Recording Sample $nextNum/5... Boliye \"${settings.value.wakeWord}\"",
+            isError = false
+        )
+
+        container.voiceManager.captureVoiceSampleForSecurity(
+            onAmplitude = { amp ->
+                _voiceEnrollment.value = _voiceEnrollment.value.copy(liveAmplitude = amp)
+            },
+            onCaptured = { pcmSamples ->
+                viewModelScope.launch(Dispatchers.Default) {
+                    val profile = VoiceprintAnalyzer.extractProfile(pcmSamples)
+                    if (profile == null) {
+                        _voiceEnrollment.value = VoiceEnrollmentUiState(
+                            recordedCount = collectedVoiceProfiles.size,
+                            isRecording = false,
+                            liveAmplitude = 0f,
+                            statusMessage = "Awaaz bahut dheemi ya chhoti thi — thoda saaf bolein aur dobara try karein.",
+                            isError = true
+                        )
+                        return@launch
+                    }
+
+                    collectedVoiceProfiles.add(profile)
+                    val count = collectedVoiceProfiles.size
+                    if (count >= 5) {
+                        val voiceprint = VoiceprintAnalyzer.buildOwnerVoiceprint(collectedVoiceProfiles)
+                        if (voiceprint != null) {
+                            val json = voiceprint.toJsonString()
+                            container.settingsManager.updateSettings {
+                                it.copy(
+                                    ownerVoiceprintJson = json,
+                                    enrolledVoiceSamplesCount = 5,
+                                    voiceLockEnabled = true
+                                )
+                            }
+                            DiagnosticsLogger.logInfo(
+                                DiagnosticCategory.VOICE,
+                                "Owner Voiceprint Enrolled (5/5)",
+                                "Avg pitch: ${voiceprint.averageProfile.fundamentalPitchHz.toInt()} Hz · Voice Lock Active"
+                            )
+                            _voiceEnrollment.value = VoiceEnrollmentUiState(
+                                recordedCount = 5,
+                                isRecording = false,
+                                liveAmplitude = 0f,
+                                statusMessage = "5/5 Samples Saved! Owner Voice Lock ON ho gaya (${voiceprint.averageProfile.fundamentalPitchHz.toInt()} Hz).",
+                                isError = false
+                            )
+                        } else {
+                            _voiceEnrollment.value = VoiceEnrollmentUiState(
+                                recordedCount = 0,
+                                isRecording = false,
+                                statusMessage = "Voiceprint build failed — please re-record.",
+                                isError = true
+                            )
+                            collectedVoiceProfiles.clear()
+                        }
+                    } else {
+                        container.settingsManager.updateSettings {
+                            it.copy(enrolledVoiceSamplesCount = count)
+                        }
+                        _voiceEnrollment.value = VoiceEnrollmentUiState(
+                            recordedCount = count,
+                            isRecording = false,
+                            liveAmplitude = 0f,
+                            statusMessage = "Sample $count/5 recorded! Ab Sample ${count + 1}/5 record karein.",
+                            isError = false
+                        )
+                    }
+                }
+            },
+            onError = { errMsg ->
+                _voiceEnrollment.value = VoiceEnrollmentUiState(
+                    recordedCount = collectedVoiceProfiles.size,
+                    isRecording = false,
+                    liveAmplitude = 0f,
+                    statusMessage = errMsg,
+                    isError = true
+                )
+            }
+        )
+    }
+
+    fun resetOwnerVoiceprint() {
+        collectedVoiceProfiles.clear()
+        viewModelScope.launch {
+            container.settingsManager.updateSettings {
+                it.copy(
+                    ownerVoiceprintJson = "",
+                    enrolledVoiceSamplesCount = 0,
+                    voiceLockEnabled = false
+                )
+            }
+            _voiceEnrollment.value = VoiceEnrollmentUiState(
+                recordedCount = 0,
+                isRecording = false,
+                statusMessage = "Voiceprint reset ho gaya. Naye 5 samples record karein.",
+                isError = false
+            )
+        }
+    }
+
+    fun testOwnerVoiceMatch() {
+        val currentSettings = settings.value
+        val savedVoiceprint = OwnerVoiceprint.fromJsonString(currentSettings.ownerVoiceprintJson)
+        if (savedVoiceprint == null) {
+            _voiceEnrollment.value = _voiceEnrollment.value.copy(
+                statusMessage = "Pehle 5 voice samples record karein.",
+                isError = true
+            )
+            return
+        }
+        if (_voiceEnrollment.value.isRecording) return
+
+        _voiceEnrollment.value = _voiceEnrollment.value.copy(
+            isRecording = true,
+            liveAmplitude = 0f,
+            statusMessage = "Testing Voice Lock... Kuch bolein (${currentSettings.wakeWord})",
+            isError = false
+        )
+
+        container.voiceManager.captureVoiceSampleForSecurity(
+            onAmplitude = { amp ->
+                _voiceEnrollment.value = _voiceEnrollment.value.copy(liveAmplitude = amp)
+            },
+            onCaptured = { pcmSamples ->
+                viewModelScope.launch(Dispatchers.Default) {
+                    val result = VoiceprintAnalyzer.verifySpeaker(
+                        pcm16 = pcmSamples,
+                        ownerVoiceprint = savedVoiceprint,
+                        sensitivityThreshold = currentSettings.voiceLockSensitivity
+                    )
+                    _voiceEnrollment.value = _voiceEnrollment.value.copy(
+                        isRecording = false,
+                        liveAmplitude = 0f,
+                        statusMessage = result.detail,
+                        isError = !result.isOwner
+                    )
+                }
+            },
+            onError = { errMsg ->
+                _voiceEnrollment.value = _voiceEnrollment.value.copy(
+                    isRecording = false,
+                    liveAmplitude = 0f,
+                    statusMessage = errMsg,
+                    isError = true
+                )
+            }
+        )
+    }
+
     // Memory CRUD & Export
     fun addMemory(category: MemoryCategory, title: String, content: String, importance: Int) {
         if (title.isBlank() || content.isBlank()) return
@@ -748,7 +1064,96 @@ class YasminViewModel(
 
     suspend fun exportMemoriesJson(): String = container.memoryManager.exportMemoriesAsJson()
 
-    // Automation & Rooms helpers
+    // Screen Sharing & Remembered Screen Tasks
+    fun startScreenShare(resultCode: Int, data: Intent) {
+        ScreenShareService.start(container.appContext, resultCode, data)
+        _screenTaskStatus.value = "Screen sharing started! Ab aap kuch bhi bol kar ya task run karwa sakti hain."
+    }
+
+    fun stopScreenShare() {
+        ScreenShareService.stop(container.appContext)
+        _screenTaskStatus.value = "Screen sharing stopped."
+    }
+
+    fun saveScreenTask(title: String, instructions: String) {
+        val cleanTitle = title.trim().removePrefix(ScreenTaskExecutor.SCREEN_TASK_PREFIX)
+        if (cleanTitle.isBlank() || instructions.isBlank()) return
+        viewModelScope.launch {
+            container.memoryManager.addMemory(
+                category = MemoryCategory.INSTRUCTION,
+                title = "${ScreenTaskExecutor.SCREEN_TASK_PREFIX}$cleanTitle",
+                content = instructions.trim(),
+                importance = 5
+            )
+            _screenTaskStatus.value = "Task '$cleanTitle' permanent memory mein save ho gaya!"
+            DiagnosticsLogger.logInfo(
+                DiagnosticCategory.SYSTEM,
+                "Screen Task Saved",
+                "$cleanTitle: ${instructions.take(80)}"
+            )
+        }
+    }
+
+    fun runScreenTaskNow(goal: String) {
+        if (_isRunningScreenTask.value) return
+        viewModelScope.launch {
+            _isRunningScreenTask.value = true
+            _screenTaskStatus.value = "Shared screen analyze ho rahi hai..."
+            try {
+                val res = ScreenTaskExecutor.analyzeScreenAndRunTask(
+                    goal = goal,
+                    settings = settings.value,
+                    savedScreenTasks = savedScreenTasks.value,
+                    geminiManager = container.geminiManager,
+                    automationManager = container.automationManager,
+                    onStatus = { status -> _screenTaskStatus.value = status }
+                )
+                val stepSummary = if (res.stepsExecuted.isNotEmpty()) {
+                    " | Actions: ${res.stepsExecuted.joinToString(", ")}"
+                } else ""
+                _screenTaskStatus.value = "${res.spokenReply}$stepSummary"
+                _chatState.value = _chatState.value.copy(
+                    lastVoiceReply = res.spokenReply,
+                    statusBanner = "${res.spokenReply}$stepSummary"
+                )
+                container.voiceManager.speak(res.spokenReply, settings.value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Screen task failed"
+                _screenTaskStatus.value = "Error: $err"
+                _chatState.value = _chatState.value.copy(errorBanner = err)
+            } finally {
+                _isRunningScreenTask.value = false
+            }
+        }
+    }
+
+    // Connected Apps & Automation Helpers
+    fun loadInstalledApps() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val apps = container.automationManager.getInstalledLauncherApps()
+            _installedApps.value = apps
+        }
+    }
+
+    fun toggleConnectedCustomApp(packageName: String) {
+        updateSettings { current ->
+            val set = current.connectedCustomPackagesCsv
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toMutableSet()
+            if (set.contains(packageName)) set.remove(packageName) else set.add(packageName)
+            current.copy(connectedCustomPackagesCsv = set.joinToString(","))
+        }
+    }
+
+    fun launchAppByPackage(packageName: String, label: String) {
+        val result = container.automationManager.openAppByPackage(packageName, label)
+        _chatState.value = _chatState.value.copy(statusBanner = result)
+    }
+
     fun quickLaunchApp(appName: String) {
         val result = container.automationManager.openAppOrIntent(appName)
         _chatState.value = _chatState.value.copy(statusBanner = result)

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -27,10 +28,13 @@ class SettingsManager(private val context: Context) {
         val GROQ_MODEL = stringPreferencesKey("groq_model")
         val SELECTED_VOICE = stringPreferencesKey("selected_voice")
         val VOICE_MODEL = stringPreferencesKey("voice_model")
+        val SELECTED_SYSTEM_VOICE = stringPreferencesKey("selected_system_voice")
+        val VOICE_GENDER_FILTER = stringPreferencesKey("voice_gender_filter")
         val ELEVENLABS_ENABLED = booleanPreferencesKey("elevenlabs_enabled")
         val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val ELEVENLABS_VOICE_NAME = stringPreferencesKey("elevenlabs_voice_name")
         val SPEECH_SPEED = floatPreferencesKey("speech_speed")
+        val VOICE_PITCH = floatPreferencesKey("voice_pitch")
         val VOICE_VOLUME = floatPreferencesKey("voice_volume")
         val LISTEN_ON_OPEN = booleanPreferencesKey("listen_on_open")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
@@ -42,6 +46,16 @@ class SettingsManager(private val context: Context) {
         val HOME_CHARACTER = stringPreferencesKey("home_character")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val VOICE_LOCK_ENABLED = booleanPreferencesKey("voice_lock_enabled")
+        val NOISE_CANCELLATION = booleanPreferencesKey("noise_cancellation")
+        val OWNER_VOICEPRINT_JSON = stringPreferencesKey("owner_voiceprint_json")
+        val ENROLLED_SAMPLES_COUNT = intPreferencesKey("enrolled_samples_count")
+        val VOICE_LOCK_SENSITIVITY = floatPreferencesKey("voice_lock_sensitivity")
+        val CONNECT_WHATSAPP = booleanPreferencesKey("connect_whatsapp")
+        val CONNECT_SOCIAL_APPS = booleanPreferencesKey("connect_social_apps")
+        val CONNECT_PHONE_CALLS = booleanPreferencesKey("connect_phone_calls")
+        val CONNECT_YOUTUBE = booleanPreferencesKey("connect_youtube")
+        val CONNECTED_CUSTOM_PKGS = stringPreferencesKey("connected_custom_pkgs")
     }
 
     private fun readSettings(prefs: Preferences): YasminSettings = YasminSettings(
@@ -61,14 +75,18 @@ class SettingsManager(private val context: Context) {
         selectedVoice = prefs[Keys.SELECTED_VOICE]?.let { runCatching { VoicePreset.valueOf(it) }.getOrNull() }
             ?: VoicePreset.KORE,
         voiceModel = prefs[Keys.VOICE_MODEL] ?: "Gemini 3.8 Live (gemini-3.8-flash)",
+        selectedSystemVoiceName = prefs[Keys.SELECTED_SYSTEM_VOICE] ?: "",
+        voiceGenderFilter = prefs[Keys.VOICE_GENDER_FILTER]?.let { runCatching { VoiceGender.valueOf(it) }.getOrNull() }
+            ?: VoiceGender.ALL,
         elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: false,
         elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "EXAVITQu4vr4xnSDxMaL",
         elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: "Sarah (Natural Female)",
         speechSpeed = prefs[Keys.SPEECH_SPEED] ?: 1.05f,
+        voicePitch = prefs[Keys.VOICE_PITCH] ?: 1.0f,
         voiceVolume = prefs[Keys.VOICE_VOLUME] ?: 1.0f,
         listenOnAppOpen = prefs[Keys.LISTEN_ON_OPEN] ?: false,
         wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
-        wakeWord = prefs[Keys.WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "YASMIN",
+        wakeWord = prefs[Keys.WAKE_WORD]?.takeIf { it.isNotBlank() } ?: "Hey Yasmin",
         continuousVoiceMode = prefs[Keys.CONTINUOUS_VOICE] ?: true,
         glowIntensity = prefs[Keys.GLOW_INTENSITY] ?: 0.85f,
         autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
@@ -78,7 +96,17 @@ class SettingsManager(private val context: Context) {
             ?: HomeCharacterStyle.CYBER_YASMIN,
         themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
             ?: AppThemeMode.MIDNIGHT,
-        reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false
+        reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
+        voiceLockEnabled = prefs[Keys.VOICE_LOCK_ENABLED] ?: false,
+        noiseCancellationEnabled = prefs[Keys.NOISE_CANCELLATION] ?: true,
+        ownerVoiceprintJson = prefs[Keys.OWNER_VOICEPRINT_JSON] ?: "",
+        enrolledVoiceSamplesCount = prefs[Keys.ENROLLED_SAMPLES_COUNT] ?: 0,
+        voiceLockSensitivity = prefs[Keys.VOICE_LOCK_SENSITIVITY] ?: 0.70f,
+        connectWhatsApp = prefs[Keys.CONNECT_WHATSAPP] ?: true,
+        connectSocialApps = prefs[Keys.CONNECT_SOCIAL_APPS] ?: true,
+        connectPhoneCalls = prefs[Keys.CONNECT_PHONE_CALLS] ?: true,
+        connectYouTube = prefs[Keys.CONNECT_YOUTUBE] ?: true,
+        connectedCustomPackagesCsv = prefs[Keys.CONNECTED_CUSTOM_PKGS] ?: ""
     )
 
     val settingsFlow: Flow<YasminSettings> = context.yasminDataStore.data.map { readSettings(it) }
@@ -97,14 +125,17 @@ class SettingsManager(private val context: Context) {
             prefs[Keys.GROQ_MODEL] = updated.groqModel
             prefs[Keys.SELECTED_VOICE] = updated.selectedVoice.name
             prefs[Keys.VOICE_MODEL] = updated.voiceModel
+            prefs[Keys.SELECTED_SYSTEM_VOICE] = updated.selectedSystemVoiceName
+            prefs[Keys.VOICE_GENDER_FILTER] = updated.voiceGenderFilter.name
             prefs[Keys.ELEVENLABS_ENABLED] = updated.elevenLabsEnabled
             prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId
             prefs[Keys.ELEVENLABS_VOICE_NAME] = updated.elevenLabsVoiceName
             prefs[Keys.SPEECH_SPEED] = updated.speechSpeed.coerceIn(0.6f, 1.8f)
+            prefs[Keys.VOICE_PITCH] = updated.voicePitch.coerceIn(0.6f, 1.5f)
             prefs[Keys.VOICE_VOLUME] = updated.voiceVolume.coerceIn(0.1f, 1.0f)
             prefs[Keys.LISTEN_ON_OPEN] = updated.listenOnAppOpen
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
-            prefs[Keys.WAKE_WORD] = updated.wakeWord.trim().ifEmpty { "YASMIN" }
+            prefs[Keys.WAKE_WORD] = updated.wakeWord.trim().ifEmpty { "Hey Yasmin" }
             prefs[Keys.CONTINUOUS_VOICE] = updated.continuousVoiceMode
             prefs[Keys.GLOW_INTENSITY] = updated.glowIntensity.coerceIn(0.2f, 1.0f)
             prefs[Keys.AUTO_SPEAK_REPLIES] = updated.autoSpeakReplies
@@ -112,6 +143,16 @@ class SettingsManager(private val context: Context) {
             prefs[Keys.HOME_CHARACTER] = updated.homeCharacter.name
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.REDUCE_MOTION] = updated.reduceMotion
+            prefs[Keys.VOICE_LOCK_ENABLED] = updated.voiceLockEnabled
+            prefs[Keys.NOISE_CANCELLATION] = updated.noiseCancellationEnabled
+            prefs[Keys.OWNER_VOICEPRINT_JSON] = updated.ownerVoiceprintJson
+            prefs[Keys.ENROLLED_SAMPLES_COUNT] = updated.enrolledVoiceSamplesCount.coerceIn(0, 5)
+            prefs[Keys.VOICE_LOCK_SENSITIVITY] = updated.voiceLockSensitivity.coerceIn(0.55f, 0.88f)
+            prefs[Keys.CONNECT_WHATSAPP] = updated.connectWhatsApp
+            prefs[Keys.CONNECT_SOCIAL_APPS] = updated.connectSocialApps
+            prefs[Keys.CONNECT_PHONE_CALLS] = updated.connectPhoneCalls
+            prefs[Keys.CONNECT_YOUTUBE] = updated.connectYouTube
+            prefs[Keys.CONNECTED_CUSTOM_PKGS] = updated.connectedCustomPackagesCsv
         }
     }
 

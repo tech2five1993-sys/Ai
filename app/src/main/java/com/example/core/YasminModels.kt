@@ -86,26 +86,33 @@ enum class ResponseStyle(val label: String, val directive: String) {
     CUSTOM("Custom", "Adapt tone and formatting strictly to the user's custom instructions.")
 }
 
+enum class VoiceGender(val label: String) {
+    ALL("All"),
+    FEMALE("Female"),
+    MALE("Male")
+}
+
 enum class VoicePreset(
     val displayName: String,
     val trait: String,
+    val gender: VoiceGender,
     val pitchMultiplier: Float,
     val rateMultiplier: Float
 ) {
-    AOEDE("Aoede", "Breezy", 1.10f, 1.04f),
-    KORE("Kore", "Firm", 0.96f, 1.00f),
-    ZEPHYR("Zephyr", "Bright", 1.15f, 1.07f),
-    LEDA("Leda", "Youthful", 1.20f, 1.06f),
-    CALLIRRHOE("Callirrhoe", "Easy-going", 1.02f, 0.95f),
-    AUTONOE("Autonoe", "Bright", 1.12f, 1.05f),
-    DESPINA("Despina", "Smooth", 1.00f, 0.94f),
-    ERINOME("Erinome", "Clear", 1.06f, 1.02f),
-    LAOMEDEIA("Laomedeia", "Upbeat", 1.16f, 1.11f),
-    ACHERNAR("Achernar", "Soft", 0.98f, 0.90f),
-    GACRUX("Gacrux", "Mature", 0.88f, 0.93f),
-    PULCHERRIMA("Pulcherrima", "Forward", 1.04f, 1.08f),
-    VINDEMIATRIX("Vindemiatrix", "Gentle", 1.01f, 0.91f),
-    SULAFAT("Sulafat", "Warm", 0.94f, 0.96f)
+    AOEDE("Aoede", "Breezy · Female", VoiceGender.FEMALE, 1.10f, 1.04f),
+    KORE("Kore", "Firm · Female", VoiceGender.FEMALE, 0.98f, 1.00f),
+    ZEPHYR("Zephyr", "Bright · Female", VoiceGender.FEMALE, 1.15f, 1.07f),
+    LEDA("Leda", "Youthful · Female", VoiceGender.FEMALE, 1.20f, 1.06f),
+    CALLIRRHOE("Callirrhoe", "Easy-going · Female", VoiceGender.FEMALE, 1.03f, 0.95f),
+    AUTONOE("Autonoe", "Warm · Female", VoiceGender.FEMALE, 1.12f, 1.05f),
+    DESPINA("Despina", "Smooth · Female", VoiceGender.FEMALE, 1.02f, 0.94f),
+    ERINOME("Erinome", "Clear · Female", VoiceGender.FEMALE, 1.06f, 1.02f),
+    ORION("Orion", "Deep · Male", VoiceGender.MALE, 0.78f, 0.97f),
+    FENRIR("Fenrir", "Bold · Male", VoiceGender.MALE, 0.72f, 1.00f),
+    CHARON("Charon", "Calm · Male", VoiceGender.MALE, 0.80f, 0.92f),
+    PUCK("Puck", "Upbeat · Male", VoiceGender.MALE, 0.86f, 1.08f),
+    ACHERNAR("Achernar", "Soft · Male", VoiceGender.MALE, 0.84f, 0.94f),
+    SULAFAT("Sulafat", "Warm · Male", VoiceGender.MALE, 0.76f, 0.96f)
 }
 
 enum class OrbStyle(val label: String) {
@@ -202,21 +209,36 @@ data class YasminSettings(
     val groqModel: String = "llama-3.3-70b-versatile",
     val selectedVoice: VoicePreset = VoicePreset.KORE,
     val voiceModel: String = "Gemini 3.8 Live (gemini-3.8-flash)",
+    val selectedSystemVoiceName: String = "",
+    val voiceGenderFilter: VoiceGender = VoiceGender.ALL,
     val elevenLabsEnabled: Boolean = false,
     val elevenLabsVoiceId: String = "EXAVITQu4vr4xnSDxMaL",
     val elevenLabsVoiceName: String = "Sarah (Natural Female)",
     val speechSpeed: Float = 1.05f,
+    val voicePitch: Float = 1.0f,
     val voiceVolume: Float = 1.0f,
     val listenOnAppOpen: Boolean = false,
     val wakeWordEnabled: Boolean = false,
-    val wakeWord: String = "YASMIN",
+    val wakeWord: String = "Hey Yasmin",
     val continuousVoiceMode: Boolean = true,
     val glowIntensity: Float = 0.85f,
     val autoSpeakReplies: Boolean = false,
     val orbStyle: OrbStyle = OrbStyle.CLASSIC,
     val homeCharacter: HomeCharacterStyle = HomeCharacterStyle.CYBER_YASMIN,
     val themeMode: AppThemeMode = AppThemeMode.MIDNIGHT,
-    val reduceMotion: Boolean = false
+    val reduceMotion: Boolean = false,
+    // Voice Security (5-Sample Owner Voice Lock + Noise Filter)
+    val voiceLockEnabled: Boolean = false,
+    val noiseCancellationEnabled: Boolean = true,
+    val ownerVoiceprintJson: String = "",
+    val enrolledVoiceSamplesCount: Int = 0,
+    val voiceLockSensitivity: Float = 0.70f,
+    // Connected Apps Hub toggles
+    val connectWhatsApp: Boolean = true,
+    val connectSocialApps: Boolean = true,
+    val connectPhoneCalls: Boolean = true,
+    val connectYouTube: Boolean = true,
+    val connectedCustomPackagesCsv: String = ""
 )
 
 data class BroadcastParticipant(

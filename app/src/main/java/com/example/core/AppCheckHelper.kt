@@ -18,7 +18,18 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            try {
+                FirebaseApp.initializeApp(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "FirebaseApp.initializeApp skipped: ${e.message}")
+            }
+        }
+
+        // In standalone APKs built without google-services.json (e.g. GitHub Actions),
+        // FirebaseApp.getApps(context) stays empty. Return safely so personal Gemini API key works without crashing.
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            Log.i(TAG, "FirebaseApp not configured in this build — using direct Gemini API key mode.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

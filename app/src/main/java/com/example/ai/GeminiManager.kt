@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
 import android.util.Log
@@ -11,6 +12,7 @@ import com.example.core.ProviderHealth
 import com.example.core.SecurityManager
 import com.example.data.MessageEntity
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -40,6 +42,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class GeminiManager(
+    private val context: Context,
     private val securityManager: SecurityManager
 ) {
 
@@ -67,10 +70,21 @@ class GeminiManager(
     }
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    fun isFirebaseAvailable(): Boolean {
+        return try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                runCatching { FirebaseApp.initializeApp(context) }
+            }
+            FirebaseApp.getApps(context).isNotEmpty()
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private fun buildModel(
         modelName: String,
@@ -79,6 +93,9 @@ class GeminiManager(
         responseSchema: Schema? = null,
         maxOutputTokens: Int? = null
     ): GenerativeModel {
+        if (!isFirebaseAvailable()) {
+            throw IllegalStateException("Built-in Firebase is not configured in this APK. Please save your Gemini API key in Settings -> Connections.")
+        }
         val sysContent = systemInstructionText?.takeIf { it.isNotBlank() }?.let {
             content { text(it) }
         }
@@ -119,13 +136,28 @@ class GeminiManager(
     private val taskPlanSchema: Schema by lazy {
         Schema.obj(
             properties = mapOf(
-                "needsAction" to Schema.boolean(description = "True if the user asks to open an app, launch settings/camera/dialer/maps, read notifications, or perform a phone automation step."),
+                "needsAction" to Schema.boolean(description = "True if the user asks to open an app, send WhatsApp message, reply to notification, make a phone call, play YouTube video/song, read notifications, or control the phone."),
                 "actionType" to Schema.enumeration(
-                    values = listOf("NONE", "OPEN_APP", "OPEN_SETTINGS", "OPEN_CAMERA", "OPEN_DIALER", "READ_NOTIFICATIONS", "READ_SCREEN", "NAVIGATE_BACK", "SCROLL_DOWN"),
+                    values = listOf(
+                        "NONE",
+                        "OPEN_APP",
+                        "OPEN_SETTINGS",
+                        "OPEN_CAMERA",
+                        "OPEN_DIALER",
+                        "MAKE_CALL",
+                        "SEND_WHATSAPP",
+                        "REPLY_NOTIFICATION",
+                        "PLAY_YOUTUBE",
+                        "READ_NOTIFICATIONS",
+                        "READ_SCREEN",
+                        "NAVIGATE_BACK",
+                        "SCROLL_DOWN"
+                    ),
                     description = "The Android action type to execute."
                 ),
-                "target" to Schema.string(description = "Target app name (e.g. WhatsApp, Instagram, Gmail, Chrome, Google Maps, Messages, Gallery, File Manager) or phone number if OPEN_DIALER."),
-                "summary" to Schema.string(description = "Short human-readable summary of the planned action for user confirmation.")
+                "target" to Schema.string(description = "Target app name, contact name/number, or YouTube video/song query."),
+                "parameter" to Schema.string(description = "Message body for SEND_WHATSAPP / REPLY_NOTIFICATION or optional app filter for READ_NOTIFICATIONS."),
+                "summary" to Schema.string(description = "Short human-readable summary of the planned action.")
             )
         )
     }
@@ -183,12 +215,21 @@ class GeminiManager(
         wavAudioBytes: ByteArray,
         systemInstruction: String,
         historyMessages: List<MessageEntity>,
+        attachedScreenBitmap: Bitmap? = null,
         onDelta: ((String) -> Unit)? = null,
         onChunk: (String) -> Unit
     ): Pair<String, String> {
         val startedAt = System.currentTimeMillis()
         val customKey = securityManager.geminiApiKey.value.trim()
-        val audioDirective = "Listen carefully to the user's spoken voice audio and reply immediately, warmly, and naturally in 1 to 3 spoken sentences."
+        val audioDirective = """
+            Listen carefully to the user's spoken voice audio${if (attachedScreenBitmap != null) " and look closely at the user's live shared Android screen image" else ""}, and reply immediately, warmly, and naturally in 1 to 3 spoken sentences.
+            If the user asks you to remember a task or routine for later (e.g. 'yaad rakhna... baad mein kar dena'), append ONE tag at the end:
+            [[REMEMBER_TASK:Short Task Title|Exact task instructions to execute later]]
+            If the user explicitly asks to control the phone right now (call someone, send WhatsApp, play YouTube, read/reply notifications, or open an app), append ONE tag at the end:
+            [[ACTION:ACTION_TYPE|TARGET|PARAMETER]]
+            Allowed ACTION_TYPE values: MAKE_CALL, SEND_WHATSAPP, REPLY_NOTIFICATION, PLAY_YOUTUBE, READ_NOTIFICATIONS, OPEN_APP, OPEN_CAMERA, OPEN_SETTINGS.
+            For normal conversation, do NOT append any tag.
+        """.trimIndent()
 
         if (customKey.isNotEmpty()) {
             try {
@@ -197,7 +238,7 @@ class GeminiManager(
                     systemInstruction = systemInstruction,
                     historyMessages = historyMessages,
                     userPrompt = audioDirective,
-                    attachedImage = null,
+                    attachedImage = attachedScreenBitmap,
                     attachedWavAudio = wavAudioBytes,
                     lowLatencyVoice = true,
                     onDelta = onDelta,
@@ -212,6 +253,10 @@ class GeminiManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isFirebaseAvailable()) {
+                    logGeminiFailure("Gemini API Audio Error", e)
+                    throw e
+                }
                 DiagnosticsLogger.logWarning(
                     DiagnosticCategory.GEMINI,
                     "Custom Gemini Key Audio Failed",
@@ -221,12 +266,21 @@ class GeminiManager(
             }
         }
 
+        if (!isFirebaseAvailable()) {
+            val err = IllegalStateException("Please save your free Gemini API key in Settings -> Connections to talk live.")
+            logGeminiFailure("Gemini API Key Required", err)
+            throw err
+        }
+
         // Firebase AI Logic: Gemini 3.8 Flash (LOW thinking) -> automatic failover to 3.5 Flash-Lite (MINIMAL)
         val primary = buildModel(MODEL_LIVE_3_8, ThinkingLevel.LOW, systemInstruction, maxOutputTokens = 420)
         val fallback = buildModel(MODEL_FAST_LITE, ThinkingLevel.MINIMAL, systemInstruction, maxOutputTokens = 420)
 
         val history = buildHistory(historyMessages, limit = 8)
         val inputContent = content("user") {
+            if (attachedScreenBitmap != null) {
+                image(attachedScreenBitmap)
+            }
             inlineData(wavAudioBytes, "audio/wav")
             text(audioDirective)
         }
@@ -294,6 +348,10 @@ class GeminiManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isFirebaseAvailable()) {
+                    logGeminiFailure("Gemini API Chat Error", e)
+                    throw e
+                }
                 Log.w(TAG, "Custom Gemini API key stream failed; falling back to Firebase AI Logic", e)
                 DiagnosticsLogger.logWarning(
                     DiagnosticCategory.GEMINI,
@@ -302,6 +360,12 @@ class GeminiManager(
                     "Built-in Gemini AI par automatic switch ho raha hai. Settings -> Connections mein apna key check karein."
                 )
             }
+        }
+
+        if (!isFirebaseAvailable()) {
+            val err = IllegalStateException("Please save your free Gemini API key in Settings -> Connections.")
+            logGeminiFailure("Gemini API Key Required", err)
+            throw err
         }
 
         val primaryName = when {
@@ -505,19 +569,20 @@ class GeminiManager(
     }
 
     suspend fun planActionIfNeeded(userPrompt: String): PlannedAction? {
+        if (!isFirebaseAvailable()) return null
         val plannerPrompt = """
             Analyze if this Android assistant user request explicitly asks to control the phone or open an app right now.
             User request: "$userPrompt"
             If it's a normal conversation or question, set needsAction=false and actionType="NONE".
         """.trimIndent()
 
-        val primary = buildModel(
-            modelName = MODEL_FAST_LITE,
-            thinkingLevel = ThinkingLevel.MINIMAL,
-            responseSchema = taskPlanSchema,
-            maxOutputTokens = 1024
-        )
         return try {
+            val primary = buildModel(
+                modelName = MODEL_FAST_LITE,
+                thinkingLevel = ThinkingLevel.MINIMAL,
+                responseSchema = taskPlanSchema,
+                maxOutputTokens = 1024
+            )
             val jsonText = withTimeout(10_000L) {
                 val sb = StringBuilder()
                 primary.generateContentStream(plannerPrompt).collect { chunk ->
@@ -532,11 +597,13 @@ class GeminiManager(
             if (!needsAction || actionType == "NONE") return null
 
             val target = obj.optString("target", "").trim()
+            val parameter = obj.optString("parameter", "").trim()
             val summary = obj.optString("summary", "Execute $actionType on $target").trim()
             PlannedAction(
                 id = UUID.randomUUID().toString(),
                 actionType = actionType,
                 target = target,
+                parameter = parameter,
                 summary = summary,
                 requiresConfirmation = true
             )
@@ -552,6 +619,26 @@ class GeminiManager(
         if (messages.isEmpty()) return "Empty conversation."
         val transcript = messages.takeLast(24).joinToString("\n") { "${it.role}: ${it.content}" }
         val prompt = "Summarize the key user facts, preferences, and decisions from this conversation in 2-3 concise bullet points:\n\n$transcript"
+        val customKey = securityManager.geminiApiKey.value.trim()
+        if (customKey.isNotEmpty()) {
+            val res = runCatching {
+                streamViaCustomGeminiKey(
+                    apiKey = customKey,
+                    systemInstruction = "",
+                    historyMessages = emptyList(),
+                    userPrompt = prompt,
+                    attachedImage = null,
+                    attachedWavAudio = null,
+                    lowLatencyVoice = false,
+                    onDelta = null,
+                    onChunk = {}
+                ).first.trim()
+            }.getOrNull()
+            if (!res.isNullOrBlank()) return res
+        }
+        if (!isFirebaseAvailable()) {
+            throw IllegalStateException("Save a Gemini API key in Settings -> Connections to summarize chats.")
+        }
         val primary = buildModel(MODEL_LIVE_3_8, ThinkingLevel.LOW, maxOutputTokens = 1024)
         val fallback = buildModel(MODEL_FAST_LITE, ThinkingLevel.MINIMAL, maxOutputTokens = 1024)
         val (summary, _) = runWithFailover(primary, MODEL_LIVE_3_8, fallback) { model, modelId ->
@@ -572,15 +659,16 @@ class GeminiManager(
                 DiagnosticsLogger.logSuccess(DiagnosticCategory.GEMINI, "Gemini API Key Verified", customResult.detail)
                 return customResult
             }
-            val firebaseCheck = testFirebaseAiLogic()
-            return if (firebaseCheck.status == ProviderConnectionStatus.READY) {
-                val msg = "Saved Gemini key error (${customResult.detail}). Built-in Gemini 3.8 Live fallback is active."
-                DiagnosticsLogger.logWarning(DiagnosticCategory.GEMINI, "Personal Key Issue", msg, "Settings -> Connections mein naya Google AI Studio key paste karein.")
-                ProviderHealth(ProviderConnectionStatus.ERROR, msg)
-            } else {
-                DiagnosticsLogger.logError(DiagnosticCategory.GEMINI, "Gemini Key Test Failed", customResult.detail, "Apna internet check karein ya Settings -> Connections mein valid Gemini key save karein.")
-                customResult
+            if (isFirebaseAvailable()) {
+                val firebaseCheck = testFirebaseAiLogic()
+                if (firebaseCheck.status == ProviderConnectionStatus.READY) {
+                    val msg = "Saved Gemini key error (${customResult.detail}). Built-in Gemini 3.8 Live fallback is active."
+                    DiagnosticsLogger.logWarning(DiagnosticCategory.GEMINI, "Personal Key Issue", msg, "Settings -> Connections mein naya Google AI Studio key paste karein.")
+                    return ProviderHealth(ProviderConnectionStatus.READY, msg)
+                }
             }
+            DiagnosticsLogger.logError(DiagnosticCategory.GEMINI, "Gemini Key Test Failed", customResult.detail, "Apna internet check karein ya Settings -> Connections mein valid Gemini key save karein.")
+            return customResult
         }
         return testFirebaseAiLogic()
     }
@@ -631,6 +719,16 @@ class GeminiManager(
     }
 
     private suspend fun testFirebaseAiLogic(): ProviderHealth {
+        if (!isFirebaseAvailable()) {
+            val msg = "Standalone APK mode — save your free Gemini API key in Settings -> Connections."
+            DiagnosticsLogger.logWarning(
+                DiagnosticCategory.GEMINI,
+                "Built-in Firebase Skipped (Standalone APK)",
+                msg,
+                "GitHub Actions APK mein Settings -> Connections khol kar apna free Google AI Studio Gemini API Key paste karein."
+            )
+            return ProviderHealth(ProviderConnectionStatus.DISCONNECTED, msg)
+        }
         return try {
             val (reply, usedModel) = runWithFailover(pingModel, MODEL_LIVE_3_8, pingFallbackModel) { model, id ->
                 val sb = StringBuilder()
@@ -660,6 +758,8 @@ class GeminiManager(
     private fun logGeminiFailure(title: String, e: Exception) {
         val raw = e.localizedMessage ?: e.javaClass.simpleName
         val hint = when {
+            raw.contains("FirebaseApp", ignoreCase = true) || raw.contains("not configured", ignoreCase = true) ->
+                "GitHub Actions APK mein Settings -> Connections ke andar apna free Google AI Studio Gemini API Key save karein — bina Firebase ke turant chalega!"
             raw.contains("403", ignoreCase = true) || raw.contains("app check", ignoreCase = true) ->
                 "Agar aapne APK direct phone par install kiya hai to Settings -> Connections mein apna free Google AI Studio Gemini API key paste karein — turant connect ho jayega!"
             raw.contains("401", ignoreCase = true) || raw.contains("API_KEY_INVALID", ignoreCase = true) ->

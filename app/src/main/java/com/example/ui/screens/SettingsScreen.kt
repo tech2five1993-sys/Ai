@@ -17,7 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,7 +75,10 @@ private enum class SettingsRoute(val title: String) {
     HUB("Settings"),
     CONNECTIONS("Connections"),
     DIAGNOSTICS("Problem Diagnostics & Logs"),
-    VOICE_LANGUAGE("Voice & language"),
+    VOICE_LANGUAGE("Voice & Audio"),
+    VOICE_SECURITY("Voice Security"),
+    CONNECTED_APPS("Connected Apps"),
+    SCREEN_SHARE("Screen Share & Tasks"),
     PERSONALITY("Personality"),
     CHATS_MEMORY("Chats & memory"),
     LOOK_FEEL("Look & feel"),
@@ -96,6 +102,8 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val perms by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
+    val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
+    val savedScreenTasks by viewModel.savedScreenTasks.collectAsStateWithLifecycle()
     val diagnosticLogs by DiagnosticsLogger.entries.collectAsStateWithLifecycle()
     val errorCount = remember(diagnosticLogs) {
         diagnosticLogs.count { it.severity == DiagnosticSeverity.ERROR }
@@ -215,11 +223,21 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
-                        title = "Voice & language",
-                        subtitle = "${settings.selectedVoice.displayName} · ${settings.personality.label} · ${settings.language.label}",
+                        title = "Voice & Audio",
+                        subtitle = "${if (settings.elevenLabsEnabled) settings.elevenLabsVoiceName else settings.selectedVoice.displayName} · Male/Female · Speed & Pitch",
                         icon = Icons.Filled.RecordVoiceOver,
                         onClick = { currentRoute = SettingsRoute.VOICE_LANGUAGE },
                         testTag = "settings_voice_language"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Voice Security",
+                        subtitle = if (settings.voiceLockEnabled) "Owner Voice Lock Active · Noise Filter ON" else "5-Sample Owner Voice Lock & Noise Filter",
+                        icon = Icons.Filled.Fingerprint,
+                        badgeText = if (settings.enrolledVoiceSamplesCount >= 5) "5/5 Saved" else "Setup",
+                        badgeColor = if (settings.enrolledVoiceSamplesCount >= 5) EmeraldOnline else AmberPending,
+                        onClick = { currentRoute = SettingsRoute.VOICE_SECURITY },
+                        testTag = "settings_voice_security"
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
@@ -234,6 +252,26 @@ fun SettingsScreen(
                 // SECTION: APP SETTINGS
                 SettingsSectionHeader("APP SETTINGS")
                 YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionTile(
+                        title = "Connected Apps",
+                        subtitle = "WhatsApp, Messenger, Instagram, Calls, YouTube & All Apps",
+                        icon = Icons.Filled.Apps,
+                        badgeText = "Hub",
+                        badgeColor = TelemetryCyan,
+                        onClick = { currentRoute = SettingsRoute.CONNECTED_APPS },
+                        testTag = "settings_connected_apps"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsActionTile(
+                        title = "Screen Share & Tasks",
+                        subtitle = if (isScreenSharing) "Live Screen Sharing ON · ${savedScreenTasks.size} saved task(s)" else "Screen dekh kar kaam karein & tasks yaad rakhein",
+                        icon = Icons.Filled.ScreenShare,
+                        badgeText = if (isScreenSharing) "LIVE" else "${savedScreenTasks.size} Saved",
+                        badgeColor = if (isScreenSharing) EmeraldOnline else TelemetryCyan,
+                        onClick = { currentRoute = SettingsRoute.SCREEN_SHARE },
+                        testTag = "settings_screen_share"
+                    )
+                    Spacer(Modifier.height(10.dp))
                     SettingsActionTile(
                         title = "Look & feel",
                         subtitle = "${settings.orbStyle.label} orb · ${settings.homeCharacter.label} 3D",
@@ -314,6 +352,9 @@ fun SettingsScreen(
                         viewModel = viewModel,
                         onOpenPersonalityScreen = { currentRoute = SettingsRoute.PERSONALITY }
                     )
+                    SettingsRoute.VOICE_SECURITY -> VoiceSecuritySubPanel(viewModel)
+                    SettingsRoute.CONNECTED_APPS -> ConnectedAppsSubPanel(viewModel)
+                    SettingsRoute.SCREEN_SHARE -> ScreenShareSubPanel(viewModel)
                     SettingsRoute.PERSONALITY -> PersonalityPickerSubPanel(viewModel)
                     SettingsRoute.CHATS_MEMORY -> PermanentMemoryPanel(viewModel)
                     SettingsRoute.LOOK_FEEL -> LookAndFeelSubPanel(
