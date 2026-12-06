@@ -124,44 +124,67 @@ class LiveAudioRecorder(private val context: Context) {
                 val startedAt = System.currentTimeMillis()
                 var speechDetected = false
                 var lastVoiceAt = startedAt
-                var noiseFloor = 480.0
+                var noiseFloor = 560.0
                 var calibrationFrames = 0
+                var consecutiveVoiceFrames = 0
+                var totalVoicedFrames = 0
 
                 while (isActive && !cancelled) {
                     val read = recorder.read(shortBuf, 0, shortBuf.size)
                     if (read <= 0) continue
 
+                    val now = System.currentTimeMillis()
+                    val elapsed = now - startedAt
+
                     var sumSq = 0.0
+                    for (i in 0 until read) {
+                        val si = shortBuf[i].toInt()
+                        sumSq += si * si
+                    }
+                    val rms = sqrt(sumSq / read.coerceAtLeast(1))
+
+                    // Discard initial 280ms of mic warm-up / trailing speaker echo while calibrating ambient floor
+                    if (elapsed < 280L) {
+                        noiseFloor = (noiseFloor * 0.65) + (rms * 0.35)
+                        calibrationFrames++
+                        continue
+                    }
+
                     for (i in 0 until read) {
                         val s = shortBuf[i]
                         pcmSamples.add(s)
                         val si = s.toInt()
-                        sumSq += si * si
                         byteBuf[i * 2] = (si and 0xFF).toByte()
                         byteBuf[i * 2 + 1] = ((si shr 8) and 0xFF).toByte()
                     }
                     pcmOut.write(byteBuf, 0, read * 2)
 
-                    val rms = sqrt(sumSq / read.coerceAtLeast(1))
-                    val normalized = ((rms - 220.0) / 3600.0).coerceIn(0.0, 1.0).toFloat()
+                    val normalized = ((rms - 280.0) / 3600.0).coerceIn(0.0, 1.0).toFloat()
                     withContext(Dispatchers.Main) { onAmplitude(normalized) }
 
-                    val now = System.currentTimeMillis()
-                    if (calibrationFrames < 3) {
-                        noiseFloor = (noiseFloor * 0.6) + (rms * 0.4)
+                    if (calibrationFrames < 6 && !speechDetected) {
+                        noiseFloor = (noiseFloor * 0.72) + (rms * 0.28)
                         calibrationFrames++
                     }
 
-                    val voiceThreshold = (noiseFloor * 1.85).coerceIn(600.0, 2300.0)
+                    // Adaptive speech threshold that rejects room hiss/fan/speaker tail
+                    val voiceThreshold = (noiseFloor * 2.15).coerceIn(850.0, 2800.0)
                     if (rms > voiceThreshold) {
-                        if (!speechDetected) {
+                        consecutiveVoiceFrames++
+                        totalVoicedFrames++
+                        lastVoiceAt = now
+                        // Require ~250ms (4 consecutive frames) of real human voice before locking speechDetected
+                        if (!speechDetected && consecutiveVoiceFrames >= 4) {
                             speechDetected = true
                             withContext(Dispatchers.Main) { onSpeechStarted() }
                         }
-                        lastVoiceAt = now
+                    } else {
+                        consecutiveVoiceFrames = 0
+                        if (!speechDetected) {
+                            noiseFloor = (noiseFloor * 0.92) + (rms * 0.08)
+                        }
                     }
 
-                    val elapsed = now - startedAt
                     if (manualFinishRequested) break
                     if (elapsed >= MAX_RECORD_MS) break
                     if (speechDetected && (now - lastVoiceAt) >= SILENCE_FINISH_MS) break
@@ -171,7 +194,8 @@ class LiveAudioRecorder(private val context: Context) {
                 if (cancelled) return@launch
 
                 val rawPcm = pcmOut.toByteArray()
-                val hasUsableAudio = rawPcm.size >= (SAMPLE_RATE * 2 * 0.30).toInt() && (speechDetected || manualFinishRequested)
+                val hasUsableAudio = rawPcm.size >= (SAMPLE_RATE * 2 * 0.35).toInt() &&
+                    ((speechDetected && totalVoicedFrames >= 5) || (manualFinishRequested && totalVoicedFrames >= 2))
                 if (!hasUsableAudio) {
                     withContext(Dispatchers.Main) {
                         onAmplitude(0f)

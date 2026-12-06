@@ -136,27 +136,36 @@ class GeminiManager(
     private val taskPlanSchema: Schema by lazy {
         Schema.obj(
             properties = mapOf(
-                "needsAction" to Schema.boolean(description = "True if the user asks to open an app, send WhatsApp message, reply to notification, make a phone call, play YouTube video/song, read notifications, or control the phone."),
+                "needsAction" to Schema.boolean(description = "True if the user asks to control torch/flashlight, set volume, check time/battery/location, open an app, send WhatsApp/SMS, reply to notification, make/answer/end a call, play YouTube, read notifications, or control the phone."),
                 "actionType" to Schema.enumeration(
                     values = listOf(
                         "NONE",
+                        "SET_TORCH",
+                        "SET_VOLUME",
+                        "GET_TIME",
+                        "GET_BATTERY",
                         "OPEN_APP",
                         "OPEN_SETTINGS",
+                        "OPEN_BLUETOOTH",
                         "OPEN_CAMERA",
                         "OPEN_DIALER",
                         "MAKE_CALL",
+                        "ANSWER_CALL",
+                        "END_CALL",
+                        "SEND_SMS",
                         "SEND_WHATSAPP",
                         "REPLY_NOTIFICATION",
                         "PLAY_YOUTUBE",
                         "READ_NOTIFICATIONS",
+                        "GET_LOCATION",
                         "READ_SCREEN",
                         "NAVIGATE_BACK",
                         "SCROLL_DOWN"
                     ),
                     description = "The Android action type to execute."
                 ),
-                "target" to Schema.string(description = "Target app name, contact name/number, or YouTube video/song query."),
-                "parameter" to Schema.string(description = "Message body for SEND_WHATSAPP / REPLY_NOTIFICATION or optional app filter for READ_NOTIFICATIONS."),
+                "target" to Schema.string(description = "Target app name, contact name/number, 'on'/'off' for torch, volume percentage/'up'/'down'/'mute', or YouTube song/video query."),
+                "parameter" to Schema.string(description = "Message body for SEND_WHATSAPP / SEND_SMS / REPLY_NOTIFICATION or optional app filter for READ_NOTIFICATIONS."),
                 "summary" to Schema.string(description = "Short human-readable summary of the planned action.")
             )
         )
@@ -222,12 +231,26 @@ class GeminiManager(
         val startedAt = System.currentTimeMillis()
         val customKey = securityManager.geminiApiKey.value.trim()
         val audioDirective = """
-            Listen carefully to the user's spoken voice audio${if (attachedScreenBitmap != null) " and look closely at the user's live shared Android screen image" else ""}, and reply immediately, warmly, and naturally in 1 to 3 spoken sentences.
+            Listen carefully to the user's spoken voice audio${if (attachedScreenBitmap != null) " and look closely at the user's live shared Android screen image" else ""}.
+            CRITICAL SILENCE RULE: If the audio contains ONLY silence, background fan/room noise, echo, clicks, or unintelligible static with no clear human speech directed at you, reply with ONLY this exact token and nothing else: [[SILENT]]
+            Otherwise, reply immediately, warmly, and naturally in 1 to 2 short spoken sentences.
             If the user asks you to remember a task or routine for later (e.g. 'yaad rakhna... baad mein kar dena'), append ONE tag at the end:
             [[REMEMBER_TASK:Short Task Title|Exact task instructions to execute later]]
-            If the user explicitly asks to control the phone right now (call someone, send WhatsApp, play YouTube, read/reply notifications, or open an app), append ONE tag at the end:
+            If the user asks to control the phone, check live device info, or open any app right now, append ONE tag at the end:
             [[ACTION:ACTION_TYPE|TARGET|PARAMETER]]
-            Allowed ACTION_TYPE values: MAKE_CALL, SEND_WHATSAPP, REPLY_NOTIFICATION, PLAY_YOUTUBE, READ_NOTIFICATIONS, OPEN_APP, OPEN_CAMERA, OPEN_SETTINGS.
+            Allowed ACTION_TYPE values:
+            - SET_TORCH (TARGET: on or off)
+            - SET_VOLUME (TARGET: 0-100, up, down, mute, or max)
+            - GET_TIME (never guess time/date — always emit [[ACTION:GET_TIME||]])
+            - GET_BATTERY (never guess battery — always emit [[ACTION:GET_BATTERY||]])
+            - OPEN_APP (TARGET: app name e.g. WhatsApp, Instagram, YouTube, Chrome, Calculator, Camera)
+            - OPEN_CAMERA, OPEN_SETTINGS, OPEN_BLUETOOTH, GET_LOCATION
+            - MAKE_CALL (TARGET: contact name or phone number), ANSWER_CALL, END_CALL
+            - SEND_WHATSAPP (TARGET: contact name or phone number, PARAMETER: message text)
+            - SEND_SMS (TARGET: contact name or phone number, PARAMETER: message text)
+            - REPLY_NOTIFICATION (TARGET: app name, PARAMETER: reply message)
+            - PLAY_YOUTUBE (TARGET: song or video query)
+            - READ_NOTIFICATIONS (TARGET: app filter or All)
             For normal conversation, do NOT append any tag.
         """.trimIndent()
 

@@ -4,9 +4,14 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.location.LocationManager
+import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.MediaStore
@@ -19,6 +24,10 @@ import androidx.core.content.ContextCompat
 import com.example.core.PlannedAction
 import com.example.core.YasminSettings
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.min
 
 data class SystemPermissionStatus(
     val micGranted: Boolean = false,
@@ -166,10 +175,18 @@ class AutomationManager(private val context: Context) {
     }
 
     /**
-     * Executes confirmed actions across Connected Apps, Phone/Call Answer, SMS, Location, Bluetooth & URLs.
+     * Executes confirmed/direct actions across Torch, Volume, Time, Battery, Apps, Calls, SMS,
+     * WhatsApp (with Accessibility auto-send), YouTube (with Accessibility auto-play), Location & Bluetooth.
      */
     fun executeConfirmedAction(action: PlannedAction, settings: YasminSettings = YasminSettings()): String {
         return when (action.actionType.uppercase()) {
+            "SET_TORCH" -> {
+                val turnOn = action.target.lowercase() !in setOf("off", "false", "0", "band", "bujhao", "close")
+                setTorchMode(turnOn)
+            }
+            "SET_VOLUME" -> handleVolumeAction(action.target.ifBlank { action.parameter })
+            "GET_TIME" -> getCurrentTimeAndDate()
+            "GET_BATTERY" -> getAccurateBatteryStatus()
             "OPEN_APP" -> openAppOrIntent(action.target)
             "OPEN_URL" -> openWebUrl(action.target.ifBlank { action.parameter })
             "OPEN_SETTINGS" -> launchActivitySafe(Intent(Settings.ACTION_SETTINGS), "Android Settings")
@@ -235,6 +252,92 @@ class AutomationManager(private val context: Context) {
                 }
             }
             else -> "Action type '${action.actionType}' is not supported."
+        }
+    }
+
+    /**
+     * Controls rear flashlight directly via CameraManager.setTorchMode (requires NO camera runtime permission).
+     */
+    fun setTorchMode(on: Boolean): String {
+        return runCatching {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                ?: return "CameraManager is device par available nahi hai."
+            val backFlashId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val isBack = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                hasFlash && isBack
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return "Is device par flashlight available nahi hai."
+
+            cm.setTorchMode(backFlashId, on)
+            if (on) "Torch ON kar di." else "Torch OFF kar di."
+        }.getOrElse { e ->
+            "Torch control fail hua: ${e.localizedMessage ?: "Camera busy ho sakta hai"}"
+        }
+    }
+
+    /**
+     * Sets BOTH STREAM_MUSIC and STREAM_VOICE_CALL volume cleanly (0..100%, up, down, mute, max).
+     */
+    fun handleVolumeAction(spec: String): String {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return "AudioManager unavailable."
+        val lower = spec.trim().lowercase()
+        val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curMusicPct = ((am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / maxMusic).toInt()
+
+        val targetPct = when {
+            lower == "mute" || lower == "silent" || lower == "zero" -> 0
+            lower == "max" || lower == "full" -> 100
+            lower == "up" || lower == "increase" || lower == "badhao" -> (curMusicPct + 20).coerceAtMost(100)
+            lower == "down" || lower == "decrease" || lower == "kam" -> (curMusicPct - 20).coerceAtLeast(0)
+            else -> Regex("(\\d{1,3})").find(lower)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+                ?: curMusicPct
+        }
+
+        val musicIdx = ((targetPct / 100f) * maxMusic).toInt().coerceIn(0, maxMusic)
+        runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, musicIdx, AudioManager.FLAG_SHOW_UI) }
+
+        val maxVoice = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL).coerceAtLeast(1)
+        val voiceIdx = ((targetPct / 100f) * maxVoice).toInt().coerceIn(if (targetPct > 0) 1 else 0, maxVoice)
+        runCatching { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, voiceIdx, 0) }
+
+        return "Volume $targetPct% par set kar diya."
+    }
+
+    fun getCurrentTimeAndDate(): String {
+        val formatter = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.ENGLISH)
+        return "Abhi ka time: ${formatter.format(Date())}"
+    }
+
+    /**
+     * Reads true battery percent and charging source directly from sticky ACTION_BATTERY_CHANGED intent
+     * (handles AC, USB, and Wireless charging accurately even when BatteryManager.isCharging is false).
+     */
+    fun getAccurateBatteryStatus(): String {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return "Battery status abhi read nahi ho pa raha."
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val pct = if (level >= 0) (level * 100) / scale else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+
+        val isFull = status == BatteryManager.BATTERY_STATUS_FULL || pct >= 100
+        val isCharging = plugged != 0 || status == BatteryManager.BATTERY_STATUS_CHARGING || isFull
+        val source = when (plugged) {
+            BatteryManager.BATTERY_PLUGGED_AC -> "AC charger"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless charger"
+            else -> "charger"
+        }
+
+        return when {
+            isFull && plugged != 0 -> "Battery $pct% poori charge hai ($source laga hua hai)."
+            isCharging -> "Battery $pct% hai aur $source se charge ho rahi hai."
+            else -> "Battery $pct% hai aur abhi charging par nahi hai."
         }
     }
 
@@ -369,74 +472,191 @@ class AutomationManager(private val context: Context) {
         }
     }
 
+    private data class ResolvedContact(
+        val displayName: String,
+        val normalizedDigits: String,
+        val isWhatsApp: Boolean
+    )
+
+    private sealed class ContactLookupResult {
+        data class Single(val contact: ResolvedContact) : ContactLookupResult()
+        data class Multiple(val candidates: List<ResolvedContact>) : ContactLookupResult()
+        data class NotFound(val closestNames: List<String>) : ContactLookupResult()
+        data object PermissionMissing : ContactLookupResult()
+    }
+
     fun sendWhatsAppMessage(contactOrNumber: String, message: String): String {
         val text = message.trim()
         val digitsOnly = contactOrNumber.filter { it.isDigit() }
-        val phoneNumber = if (digitsOnly.length >= 8) {
-            digitsOnly
-        } else {
-            lookupContactPhoneNumber(contactOrNumber)?.filter { it.isDigit() }
-        }
-
         val waPackage = when {
             isPackageInstalled("com.whatsapp") -> "com.whatsapp"
             isPackageInstalled("com.whatsapp.w4b") -> "com.whatsapp.w4b"
             else -> null
         }
 
-        return if (!phoneNumber.isNullOrBlank()) {
-            val encodedMsg = URLEncoder.encode(text, "UTF-8")
-            val formattedPhone = if (phoneNumber.length == 10) "91$phoneNumber" else phoneNumber
-            val url = "https://api.whatsapp.com/send?phone=$formattedPhone&text=$encodedMsg"
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                if (waPackage != null) setPackage(waPackage)
-            }
-            launchActivitySafe(intent, "WhatsApp chat with $contactOrNumber")
+        val resolvedName: String
+        val rawDigits: String
+
+        if (digitsOnly.length >= 8) {
+            resolvedName = contactOrNumber.trim()
+            rawDigits = digitsOnly
         } else {
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, text.ifBlank { "Hi $contactOrNumber" })
-                if (waPackage != null) setPackage(waPackage)
+            when (val lookup = resolveSmartContact(contactOrNumber)) {
+                ContactLookupResult.PermissionMissing -> {
+                    return "Contacts permission missing — Settings -> Permissions Manager mein allow karein."
+                }
+                is ContactLookupResult.Multiple -> {
+                    val names = lookup.candidates.take(4).joinToString(", ") { it.displayName }
+                    return "Ek se zyada contacts mile ($names) — kisko bhejna hai poora naam batayein."
+                }
+                is ContactLookupResult.NotFound -> {
+                    val hint = if (lookup.closestNames.isNotEmpty()) {
+                        " Milte-julte contacts: ${lookup.closestNames.joinToString(", ")}"
+                    } else ""
+                    return "Contact nahi mila: '$contactOrNumber'.$hint"
+                }
+                is ContactLookupResult.Single -> {
+                    resolvedName = lookup.contact.displayName
+                    rawDigits = lookup.contact.normalizedDigits
+                }
             }
-            launchActivitySafe(sendIntent, "WhatsApp message composer")
+        }
+
+        val formattedPhone = if (rawDigits.length == 10) "91$rawDigits" else rawDigits
+        val last4 = formattedPhone.takeLast(4)
+        val encodedMsg = URLEncoder.encode(text, "UTF-8")
+        val url = "https://wa.me/$formattedPhone?text=$encodedMsg"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            if (waPackage != null) setPackage(waPackage)
+        }
+
+        val accessibilityOn = YasminAccessibilityService.isRunning.value
+        if (accessibilityOn && text.isNotBlank()) {
+            YasminAccessibilityService.armWhatsAppAutoSend(resolvedName, timeoutMs = 10_000L)
+        }
+
+        val launchRes = launchActivitySafe(intent, "WhatsApp ($resolvedName)")
+        if (!launchRes.startsWith("Launched")) return launchRes
+
+        return if (accessibilityOn && text.isNotBlank()) {
+            "WhatsApp khol diya ($resolvedName, ...$last4) aur message auto-send ho raha hai."
+        } else {
+            "WhatsApp chat khol di ($resolvedName, ...$last4). Auto-send ke liye Settings -> Phone Control mein Accessibility ON karein, abhi Send khud dabao."
         }
     }
 
     fun playOnYouTube(query: String): String {
         val cleanQuery = query.trim().ifBlank { "trending Hindi songs" }
         val ytInstalled = isPackageInstalled("com.google.android.youtube")
+        val accessibilityOn = YasminAccessibilityService.isRunning.value
         if (ytInstalled) {
+            if (accessibilityOn) {
+                YasminAccessibilityService.armYouTubeAutoPlay(cleanQuery, timeoutMs = 15_000L)
+            }
             val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
                 setPackage("com.google.android.youtube")
                 putExtra("query", cleanQuery)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
-            val result = launchActivitySafe(searchIntent, "YouTube search '$cleanQuery'")
-            if (result.startsWith("Launched")) return result
+            val result = launchActivitySafe(searchIntent, "YouTube '$cleanQuery'")
+            if (result.startsWith("Launched")) {
+                return if (accessibilityOn) {
+                    "YouTube par '$cleanQuery' chala rahi hoon (pehle asli video par auto-click active hai)."
+                } else {
+                    "YouTube search khol di '$cleanQuery' ke liye — auto-play ke liye Accessibility ON karein ya video tap karein."
+                }
+            }
         }
         val webUrl = "https://www.youtube.com/results?search_query=${URLEncoder.encode(cleanQuery, "UTF-8")}"
         return launchActivitySafe(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)), "YouTube '$cleanQuery'")
     }
 
-    private fun lookupContactPhoneNumber(nameQuery: String): String? {
-        if (nameQuery.isBlank() || !isGranted(Manifest.permission.READ_CONTACTS)) return null
-        return runCatching {
+    /**
+     * Deduplicated smart contact lookup:
+     * - Normalizes numbers to last 10 digits so duplicate SIM/Google/WhatsApp entries count as ONE person
+     * - Prefers WhatsApp account or Mobile number
+     * - Exact full-name match wins immediately (never falsely triggers "multiple contacts")
+     * - Returns top 3 closest names if not found
+     */
+    private fun resolveSmartContact(nameQuery: String): ContactLookupResult {
+        val query = nameQuery.trim()
+        if (query.isBlank()) return ContactLookupResult.NotFound(emptyList())
+        if (!isGranted(Manifest.permission.READ_CONTACTS)) return ContactLookupResult.PermissionMissing
+
+        val queryLower = query.lowercase()
+        val allEntries = mutableListOf<ResolvedContact>()
+        runCatching {
             val projection = arrayOf(
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.RawContacts.ACCOUNT_TYPE
             )
-            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
-            val args = arrayOf("%$nameQuery%")
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 projection,
-                selection,
-                args,
+                null,
+                null,
                 null
             )?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(1)?.trim() else null
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0)?.trim().orEmpty()
+                    val numRaw = cursor.getString(1)?.trim().orEmpty()
+                    val acct = cursor.getString(3)?.lowercase().orEmpty()
+                    val digits = numRaw.filter { it.isDigit() }
+                    if (name.isBlank() || digits.length < 7) continue
+                    allEntries.add(
+                        ResolvedContact(
+                            displayName = name,
+                            normalizedDigits = digits,
+                            isWhatsApp = acct.contains("whatsapp")
+                        )
+                    )
+                }
             }
-        }.getOrNull()
+        }
+
+        if (allEntries.isEmpty()) return ContactLookupResult.NotFound(emptyList())
+
+        // Group by person (case-insensitive name) & deduplicate identical last-10-digit numbers
+        val uniqueByPerson = allEntries
+            .groupBy { it.displayName.lowercase() }
+            .map { (_, group) ->
+                group.distinctBy { it.normalizedDigits.takeLast(10) }
+                    .sortedByDescending { it.isWhatsApp }
+                    .first()
+            }
+
+        // 1. Exact full-name match wins immediately!
+        uniqueByPerson.firstOrNull { it.displayName.equals(query, ignoreCase = true) }?.let {
+            return ContactLookupResult.Single(it)
+        }
+
+        // 2. StartsWith or word match
+        val containsMatches = uniqueByPerson
+            .filter { it.displayName.lowercase().contains(queryLower) }
+            .distinctBy { it.normalizedDigits.takeLast(10) }
+
+        if (containsMatches.size == 1) return ContactLookupResult.Single(containsMatches.first())
+        if (containsMatches.size > 1) return ContactLookupResult.Multiple(containsMatches)
+
+        // 3. Fuzzy edit-distance fallback
+        val ranked = uniqueByPerson
+            .map { c -> c to levenshteinDistance(queryLower, c.displayName.lowercase()) }
+            .sortedBy { it.second }
+        val best = ranked.firstOrNull()
+        if (best != null && best.second <= (queryLower.length / 3).coerceAtLeast(1)) {
+            return ContactLookupResult.Single(best.first)
+        }
+        return ContactLookupResult.NotFound(ranked.take(3).map { it.first.displayName })
+    }
+
+    private fun lookupContactPhoneNumber(nameQuery: String): String? {
+        return when (val res = resolveSmartContact(nameQuery)) {
+            is ContactLookupResult.Single -> res.contact.normalizedDigits
+            is ContactLookupResult.Multiple -> res.candidates.firstOrNull()?.normalizedDigits
+            else -> null
+        }
     }
 
     private fun openDialer(target: String): String {
@@ -458,19 +678,31 @@ class AutomationManager(private val context: Context) {
     }
 
     fun openAppOrIntent(targetName: String): String {
-        val key = targetName.trim().lowercase()
+        val cleaned = targetName
+            .replace(Regex("(?i)\\b(app|application|mera|my|the|please)\\b"), "")
+            .trim()
+        val key = cleaned.lowercase()
         when (key) {
-            "settings" -> return launchActivitySafe(Intent(Settings.ACTION_SETTINGS), "Settings")
+            "settings", "setting" -> return launchActivitySafe(Intent(Settings.ACTION_SETTINGS), "Settings")
             "bluetooth" -> return launchActivitySafe(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth")
-            "camera" -> return launchActivitySafe(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Camera")
-            "phone", "dialer" -> return launchActivitySafe(Intent(Intent.ACTION_DIAL), "Phone Dialer")
-            "messages", "sms" -> return launchActivitySafe(
+            "wifi", "wi-fi" -> return launchActivitySafe(Intent(Settings.ACTION_WIFI_SETTINGS), "Wi-Fi Settings")
+            "camera", "camra" -> return launchActivitySafe(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Camera")
+            "phone", "dialer", "call" -> return launchActivitySafe(Intent(Intent.ACTION_DIAL), "Phone Dialer")
+            "messages", "message", "sms" -> return launchActivitySafe(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING),
                 "Messages"
             )
-            "gallery", "photos" -> return launchActivitySafe(
+            "gallery", "photos", "photo" -> return launchActivitySafe(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY),
                 "Gallery"
+            )
+            "calculator", "calc" -> return launchActivitySafe(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR),
+                "Calculator"
+            )
+            "contacts", "contact" -> return launchActivitySafe(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS),
+                "Contacts"
             )
             "file manager", "files" -> return launchActivitySafe(
                 Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),
@@ -479,21 +711,59 @@ class AutomationManager(private val context: Context) {
         }
 
         val knownPkg = knownPackages[key]
-        if (knownPkg != null) {
-            return openAppByPackage(knownPkg, targetName)
+        if (knownPkg != null && isPackageInstalled(knownPkg)) {
+            return openAppByPackage(knownPkg, cleaned.ifBlank { targetName })
         }
 
         val installed = getInstalledLauncherApps()
-        val matched = installed.firstOrNull {
-            it.label.equals(targetName.trim(), ignoreCase = true) ||
-                it.label.lowercase().contains(key) ||
-                it.packageName.equals(targetName.trim(), ignoreCase = true)
+        // 1. Exact label match
+        installed.firstOrNull { it.label.equals(cleaned, ignoreCase = true) }?.let {
+            return openAppByPackage(it.packageName, it.label)
         }
-        if (matched != null) {
-            return openAppByPackage(matched.packageName, matched.label)
+        // 2. Substring match (either direction)
+        installed.firstOrNull {
+            val lbl = it.label.lowercase()
+            lbl.contains(key) || (lbl.length >= 3 && key.contains(lbl)) || it.packageName.lowercase().contains(key)
+        }?.let {
+            return openAppByPackage(it.packageName, it.label)
+        }
+        // 3. Fuzzy Levenshtein match (tolerates voice spelling mistakes like "watsapp", "utube", "insta")
+        val ranked = installed
+            .map { app -> app to levenshteinDistance(key, app.label.lowercase()) }
+            .sortedBy { it.second }
+        val best = ranked.firstOrNull()
+        val maxAllowedDist = when {
+            key.length <= 4 -> 1
+            key.length <= 8 -> 2
+            else -> 3
+        }
+        if (best != null && best.second <= maxAllowedDist) {
+            return openAppByPackage(best.first.packageName, best.first.label)
         }
 
-        return "App '$targetName' device par install nahi mila."
+        val suggestions = ranked.take(3).joinToString(", ") { it.first.label }
+        return if (suggestions.isNotBlank()) {
+            "App nahi mili: '$targetName'. Milte-julte apps: $suggestions"
+        } else {
+            "App nahi mili: '$targetName'."
+        }
+    }
+
+    private fun levenshteinDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = min(min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost)
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        return prev[b.length]
     }
 
     private fun readNotifications(filterHint: String = ""): String {

@@ -1,18 +1,22 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -20,11 +24,16 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.WavingHand
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -50,12 +59,16 @@ import com.example.core.LipSyncQuality
 import com.example.core.OrbStyle
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.YasminGlowCard
+import com.example.ui.components.YasminLiveAvatarCanvas
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GlowingBorderColor
+import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
+import com.example.ui.theme.NeumorphicOnAccentWhite
+import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
@@ -74,8 +87,97 @@ fun LookAndFeelSubPanel(
     onOpen3DForge: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // LIVE PREVIEW STAGE: Every Look & Feel change updates immediately right here!
+        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(MidnightVelvet)
+                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.65f), RoundedCornerShape(22.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                when (settings.homeVisualMode) {
+                    HomeVisualMode.CHARACTER -> {
+                        YasminLiveAvatarCanvas(
+                            snapshot = avatarSnapshot,
+                            settings = settings,
+                            onAvatarTapped = { viewModel.triggerGreetingWave() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    HomeVisualMode.ORB -> {
+                        AnimatedOrbStyleCanvas(
+                            style = settings.orbStyle,
+                            state = avatarSnapshot.state,
+                            audioLevel = voiceState.audioLevel,
+                            reduceMotion = settings.reduceMotion,
+                            size = 152.dp
+                        )
+                    }
+                    HomeVisualMode.COMBINED -> {
+                        YasminLiveAvatarCanvas(
+                            snapshot = avatarSnapshot,
+                            settings = settings,
+                            onAvatarTapped = { viewModel.triggerGreetingWave() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianVoid.copy(alpha = 0.72f))
+                                .border(1.dp, GlowingBorderColor, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedOrbStyleCanvas(
+                                style = settings.orbStyle,
+                                state = avatarSnapshot.state,
+                                audioLevel = voiceState.audioLevel,
+                                reduceMotion = settings.reduceMotion,
+                                size = 48.dp
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { viewModel.previewVoice() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricViolet,
+                        contentColor = NeumorphicOnAccentWhite
+                    ),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f).testTag("look_feel_test_lipsync")
+                ) {
+                    Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Test Lip-Sync")
+                }
+                OutlinedButton(
+                    onClick = { viewModel.triggerGreetingWave() },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f).testTag("look_feel_test_wave")
+                ) {
+                    Icon(Icons.Filled.WavingHand, contentDescription = null, tint = ElectricViolet, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Wave Hello", color = StarlightWhite)
+                }
+            }
+        }
+
         // 1. LOOK & FEEL: Visual Mode, Character Picker, Size, Position, Background & Theme
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {

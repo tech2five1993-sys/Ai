@@ -330,6 +330,29 @@ fun LiveTalkScreen(
 
             Spacer(Modifier.height(10.dp))
 
+            // Live Phone Control Tool Feedback Chip (e.g. Torch ON, Battery 63%, Opened WhatsApp)
+            val actionBanner = chatState.statusBanner
+            if (!actionBanner.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .border(1.dp, EmeraldOnline.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = DeepRoyalContainer.copy(alpha = 0.72f)
+                ) {
+                    Text(
+                        text = "✓ $actionBanner",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldOnline,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
             // Live Subtitle Card (instant user cue + YASMIN live reply + Diagnostics button on error)
             Surface(
                 modifier = Modifier
@@ -375,6 +398,26 @@ fun LiveTalkScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text("Problem Dekhein & Fix Karein", color = StarlightWhite)
+                        }
+                    }
+                    val pending = chatState.pendingAction
+                    if (pending != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.approvePendingAction() },
+                                modifier = Modifier.testTag("live_approve_action_btn")
+                            ) {
+                                Text("Run: ${pending.summary.take(24)}", color = EmeraldOnline)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.dismissPendingAction() },
+                                modifier = Modifier.testTag("live_dismiss_action_btn")
+                            ) {
+                                Text("Cancel", color = MistLavender)
+                            }
                         }
                     }
                 }

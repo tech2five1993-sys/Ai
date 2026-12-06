@@ -223,6 +223,13 @@ class YasminViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            YasminAccessibilityService.lastAutomationStatus.collect { msg ->
+                if (!msg.isNullOrBlank()) {
+                    _chatState.value = _chatState.value.copy(statusBanner = msg)
+                }
+            }
+        }
         refreshInitialProviderStatuses()
     }
 
@@ -418,22 +425,13 @@ class YasminViewModel(
                     }
                 )
 
-                val tail = speechBuffer.toString().trim()
-                if (tail.isNotEmpty()) {
-                    container.voiceManager.enqueueStreamingSentence(tail)
-                }
-                container.voiceManager.finishStreamingSpeech()
-
-                container.memoryManager.appendMessage(
-                    conversationId = convId,
-                    role = "assistant",
-                    content = result.replyText,
-                    providerUsed = result.providerUsed
-                )
-
-                // Save remembered task if user taught one via voice
-                result.rememberedTask?.let { (taskTitle, taskSteps) ->
-                    saveScreenTask(taskTitle, taskSteps)
+                if (result.isSilentAudio) {
+                    container.voiceManager.stopSpeaking(preserveLiveSession = true)
+                    _chatState.value = _chatState.value.copy(
+                        isGenerating = false,
+                        streamingReply = ""
+                    )
+                    return@launch
                 }
 
                 // Execute visual screen steps if Screen Sharing is active
@@ -457,11 +455,39 @@ class YasminViewModel(
                             conversationId = convId,
                             role = "action",
                             content = "Auto Action (${action.actionType} → ${action.target}): $autoActionStatus",
-                            providerUsed = "Connected Apps"
+                            providerUsed = "Phone Control"
                         )
                     } else {
                         pendingActionForConfirm = action
                     }
+                }
+
+                val factualToolTypes = setOf("GET_TIME", "GET_BATTERY", "GET_LOCATION", "READ_NOTIFICATIONS")
+                val tail = speechBuffer.toString().trim()
+                if (tail.isNotEmpty()) {
+                    container.voiceManager.enqueueStreamingSentence(tail)
+                }
+                if (action != null && action.actionType.uppercase() in factualToolTypes && !autoActionStatus.isNullOrBlank()) {
+                    container.voiceManager.enqueueStreamingSentence(autoActionStatus)
+                }
+                container.voiceManager.finishStreamingSpeech()
+
+                val finalReplyText = if (action != null && action.actionType.uppercase() in factualToolTypes && !autoActionStatus.isNullOrBlank()) {
+                    "${result.replyText}\n$autoActionStatus".trim()
+                } else {
+                    result.replyText
+                }
+
+                container.memoryManager.appendMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = finalReplyText,
+                    providerUsed = result.providerUsed
+                )
+
+                // Save remembered task if user taught one via voice
+                result.rememberedTask?.let { (taskTitle, taskSteps) ->
+                    saveScreenTask(taskTitle, taskSteps)
                 }
 
                 _chatState.value = _chatState.value.copy(
@@ -469,7 +495,7 @@ class YasminViewModel(
                     streamingReply = "",
                     pendingAction = pendingActionForConfirm,
                     statusBanner = autoActionStatus ?: _chatState.value.statusBanner,
-                    lastVoiceReply = result.replyText
+                    lastVoiceReply = finalReplyText
                 )
             } catch (e: TimeoutCancellationException) {
                 container.voiceManager.finishStreamingSpeech()
@@ -585,21 +611,6 @@ class YasminViewModel(
                     }
                 )
 
-                if (useInstantStreamingSpeech) {
-                    val tail = speechBuffer.toString().trim()
-                    if (tail.isNotEmpty()) {
-                        container.voiceManager.enqueueStreamingSentence(tail)
-                    }
-                    container.voiceManager.finishStreamingSpeech()
-                }
-
-                container.memoryManager.appendMessage(
-                    conversationId = convId,
-                    role = "assistant",
-                    content = result.replyText,
-                    providerUsed = result.providerUsed
-                )
-
                 var autoActionStatus: String? = null
                 if (result.screenSteps.isNotEmpty()) {
                     val logs = ScreenTaskExecutor.executeSteps(
@@ -620,19 +631,44 @@ class YasminViewModel(
                             conversationId = convId,
                             role = "action",
                             content = "Auto Action (${action.actionType} → ${action.target}): $autoActionStatus",
-                            providerUsed = "Connected Apps"
+                            providerUsed = "Phone Control"
                         )
                     } else {
                         pendingActionForConfirm = action
                     }
                 }
 
+                val factualToolTypes = setOf("GET_TIME", "GET_BATTERY", "GET_LOCATION", "READ_NOTIFICATIONS")
+                if (useInstantStreamingSpeech) {
+                    val tail = speechBuffer.toString().trim()
+                    if (tail.isNotEmpty()) {
+                        container.voiceManager.enqueueStreamingSentence(tail)
+                    }
+                    if (action != null && action.actionType.uppercase() in factualToolTypes && !autoActionStatus.isNullOrBlank()) {
+                        container.voiceManager.enqueueStreamingSentence(autoActionStatus)
+                    }
+                    container.voiceManager.finishStreamingSpeech()
+                }
+
+                val finalReplyText = if (action != null && action.actionType.uppercase() in factualToolTypes && !autoActionStatus.isNullOrBlank()) {
+                    "${result.replyText}\n$autoActionStatus".trim()
+                } else {
+                    result.replyText
+                }
+
+                container.memoryManager.appendMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = finalReplyText,
+                    providerUsed = result.providerUsed
+                )
+
                 _chatState.value = _chatState.value.copy(
                     isGenerating = false,
                     streamingReply = "",
                     pendingAction = pendingActionForConfirm,
                     statusBanner = autoActionStatus ?: _chatState.value.statusBanner,
-                    lastVoiceReply = result.replyText
+                    lastVoiceReply = finalReplyText
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI generation timed out", e)

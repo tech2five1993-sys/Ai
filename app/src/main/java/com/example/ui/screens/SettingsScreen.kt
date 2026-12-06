@@ -159,7 +159,7 @@ fun SettingsScreen(
                 .align(Alignment.TopCenter)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .padding(bottom = 104.dp),
+                .padding(bottom = 148.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (currentRoute == SettingsRoute.HUB) {

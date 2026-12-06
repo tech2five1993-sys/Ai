@@ -82,6 +82,7 @@ import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GlowingBorderColor
 import com.example.ui.theme.MistLavender
+import com.example.ui.theme.NeumorphicOnAccentWhite
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
@@ -103,6 +104,7 @@ fun VoiceAndLanguageSubPanel(
     var showAssistantNameDialog by remember { mutableStateOf(false) }
     var showVoicePickerModal by remember { mutableStateOf(false) }
     var wakeWordDraft by remember(settings.wakeWord) { mutableStateOf(settings.wakeWord) }
+    var localVoiceNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshSystemTtsVoices()
@@ -186,7 +188,25 @@ fun VoiceAndLanguageSubPanel(
                 VoiceGender.entries.forEach { gender ->
                     FilterChip(
                         selected = genderFilter == gender,
-                        onClick = { viewModel.updateSettings { it.copy(voiceGenderFilter = gender) } },
+                        onClick = {
+                            viewModel.updateSettings { current ->
+                                val switchedVoice = if (gender != VoiceGender.ALL && current.selectedVoice.gender != gender) {
+                                    VoicePreset.entries.firstOrNull { it.gender == gender } ?: current.selectedVoice
+                                } else {
+                                    current.selectedVoice
+                                }
+                                current.copy(
+                                    voiceGenderFilter = gender,
+                                    selectedVoice = switchedVoice,
+                                    selectedSystemVoiceName = if (switchedVoice != current.selectedVoice) "" else current.selectedSystemVoiceName
+                                )
+                            }
+                            localVoiceNotice = when (gender) {
+                                VoiceGender.FEMALE -> "Female voice mode active — Test Voice dabakar suniye!"
+                                VoiceGender.MALE -> "Male voice mode active — Test Voice dabakar suniye!"
+                                VoiceGender.ALL -> "All Male & Female voices shown."
+                            }
+                        },
                         label = { Text(gender.label) },
                         modifier = Modifier.testTag("gender_filter_${gender.name.lowercase()}")
                     )
@@ -196,7 +216,7 @@ fun VoiceAndLanguageSubPanel(
             Spacer(Modifier.height(12.dp))
             SettingsActionTile(
                 title = "Gemini / Groq Built-in Voices",
-                subtitle = "${settings.selectedVoice.displayName} · ${settings.selectedVoice.trait} (14 Male & Female voices)",
+                subtitle = "${settings.selectedVoice.displayName} · ${settings.selectedVoice.trait} (${settings.selectedVoice.gender.label})",
                 icon = Icons.Filled.RecordVoiceOver,
                 onClick = { showVoicePickerModal = true },
                 testTag = "open_14_voice_modal"
@@ -233,6 +253,25 @@ fun VoiceAndLanguageSubPanel(
                 onValueChange = { v -> viewModel.updateSettings { it.copy(voiceVolume = v) } },
                 valueRange = 0.2f..1.0f
             )
+
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { viewModel.previewVoice() },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricViolet,
+                    contentColor = NeumorphicOnAccentWhite
+                ),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth().testTag("voice_test_now_btn")
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Test Selected Voice Now (${settings.selectedVoice.displayName})")
+            }
+            if (!localVoiceNotice.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(localVoiceNotice!!, style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+            }
         }
 
         // ELEVENLABS LIVE VOICES (GET /v1/voices · Male & Female · Multilingual v2)
@@ -295,12 +334,18 @@ fun VoiceAndLanguageSubPanel(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (isSelected) DeepRoyalContainer.copy(alpha = 0.85f) else AmethystSurfaceHigh.copy(alpha = 0.55f))
                             .clickable {
-                                viewModel.updateSettings {
-                                    it.copy(
-                                        elevenLabsEnabled = elevenKey.isNotBlank(),
-                                        elevenLabsVoiceId = voice.id,
-                                        elevenLabsVoiceName = "${voice.name} (${voice.gender.label})"
-                                    )
+                                if (elevenKey.isBlank()) {
+                                    localVoiceNotice = "ElevenLabs voice chalane ke liye Settings -> Connections mein ElevenLabs API key save karein."
+                                } else {
+                                    viewModel.updateSettings {
+                                        it.copy(
+                                            elevenLabsEnabled = true,
+                                            elevenLabsVoiceId = voice.id,
+                                            elevenLabsVoiceName = "${voice.name} (${voice.gender.label})"
+                                        )
+                                    }
+                                    viewModel.previewElevenLabsVoice(voice)
+                                    localVoiceNotice = "ElevenLabs voice switched to ${voice.name}!"
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -385,6 +430,8 @@ fun VoiceAndLanguageSubPanel(
                                             selectedSystemVoiceName = sv.voiceName
                                         )
                                     }
+                                    viewModel.previewSystemVoice(sv)
+                                    localVoiceNotice = "System voice active: ${sv.displayName}"
                                 }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically

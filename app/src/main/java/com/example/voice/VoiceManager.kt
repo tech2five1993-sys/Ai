@@ -2,6 +2,10 @@ package com.example.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -68,11 +72,17 @@ class VoiceManager(
 ) {
     companion object {
         private const val TAG = "VoiceManager"
+        private const val POST_SPEECH_COOLDOWN_MS = 900L
+        private const val SELF_ECHO_TEXT_WINDOW_MS = 5_000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val liveAudioRecorder = LiveAudioRecorder(context)
+    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    @Volatile private var communicationRoutingActive = false
+    @Volatile private var lastSpeechFinishedAtMs = 0L
+    @Volatile private var lastSpokenNormalized = ""
 
     private val _state = MutableStateFlow(VoiceUiSnapshot())
     val state: StateFlow<VoiceUiSnapshot> = _state.asStateFlow()
@@ -102,10 +112,95 @@ class VoiceManager(
         initAndroidTts()
     }
 
+    /**
+     * Activates hardware echo-cancellation audio mode (MODE_IN_COMMUNICATION + loudspeaker)
+     * so Android's built-in AcousticEchoCanceler recognizes YASMIN's voice and never loops it back.
+     */
+    private fun enableCommunicationAudioRouting() {
+        val am = audioManager ?: return
+        if (communicationRoutingActive) return
+        runCatching {
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null) {
+                    am.setCommunicationDevice(speaker)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
+            }
+            communicationRoutingActive = true
+        }
+    }
+
+    private fun restoreNormalAudioRouting() {
+        val am = audioManager ?: return
+        if (!communicationRoutingActive) return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+            }
+            am.mode = AudioManager.MODE_NORMAL
+            communicationRoutingActive = false
+        }
+    }
+
+    private fun muteAllMicrophonesImmediately() {
+        liveAudioRecorder.cancel()
+        liveAudioRecorder.stopBargeInMonitor()
+        mainHandler.post {
+            runCatching {
+                speechRecognizer?.stopListening()
+                speechRecognizer?.cancel()
+            }
+            if (_state.value.isListening) {
+                _state.value = _state.value.copy(isListening = false, audioLevel = 0f)
+            }
+        }
+    }
+
+    private fun recordSpokenEchoReference(text: String) {
+        val norm = normalizeEchoText(text)
+        if (norm.length >= 4) {
+            lastSpokenNormalized = (lastSpokenNormalized + " " + norm).trim().takeLast(320)
+        }
+    }
+
+    private fun normalizeEchoText(text: String): String =
+        text.lowercase().replace(Regex("[^a-z0-9\\u0900-\\u097f\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun isLikelySelfEcho(transcript: String): Boolean {
+        if (System.currentTimeMillis() - lastSpeechFinishedAtMs > SELF_ECHO_TEXT_WINDOW_MS) return false
+        val spokenRef = lastSpokenNormalized
+        if (spokenRef.isBlank()) return false
+        val heardNorm = normalizeEchoText(transcript)
+        if (heardNorm.length < 3) return true
+        if (spokenRef.contains(heardNorm)) return true
+        val heardWords = heardNorm.split(" ").filter { it.length >= 2 }
+        if (heardWords.isEmpty()) return false
+        val refWords = spokenRef.split(" ").toSet()
+        val overlap = heardWords.count { it in refWords }.toFloat() / heardWords.size.toFloat()
+        return overlap >= 0.48f
+    }
+
     private fun initAndroidTts() {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
+                runCatching {
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                }
                 refreshSystemVoices()
                 DiagnosticsLogger.updateHealth { it.copy(ttsReady = true) }
                 DiagnosticsLogger.logSuccess(DiagnosticCategory.TTS, "Speaker / TTS Ready", "Android TextToSpeech initialized (${_systemVoices.value.size} Hindi/English voices)")
@@ -113,15 +208,18 @@ class VoiceManager(
                     override fun onStart(utteranceId: String?) {
                         receivedRangeCallback.set(false)
                         val spokenText = utteranceId?.let { utteranceTextMap[it] }.orEmpty()
+                        recordSpokenEchoReference(spokenText)
+                        // Hard mic mute while assistant is speaking — guarantees zero self-echo!
+                        muteAllMicrophonesImmediately()
                         mainHandler.post {
                             _state.value = _state.value.copy(
+                                isListening = false,
                                 isSpeaking = true,
                                 activeVoiceEngine = "${activeSettings.selectedVoice.displayName} (${activeSettings.selectedVoice.trait})",
                                 statusText = "Speaking..."
                             )
                             avatarManager.setState(AvatarState.SPEAKING, "Speaking")
                             startFallbackSentenceVisemeSync(spokenText)
-                            armBargeInIfLive()
                         }
                     }
 
@@ -222,19 +320,10 @@ class VoiceManager(
         }
     }
 
+    // Speaker-bleed auto-barge-in intentionally disabled to eliminate self-echo loops;
+    // user taps the Avatar, Orb, or Mic button to interrupt instantaneously.
     private fun armBargeInIfLive() {
-        if (!_state.value.isLiveSessionActive) return
-        liveAudioRecorder.startBargeInMonitor(scope) {
-            if (_state.value.isSpeaking) {
-                DiagnosticsLogger.logInfo(DiagnosticCategory.VOICE, "Instant Barge-In", "User interrupted speech — closing mouth & switching to listening")
-                stopSpeaking(preserveLiveSession = true, interrupted = true)
-                onBargeInCallback?.invoke()
-                val audioCb = onLiveAudioCallback
-                if (audioCb != null) {
-                    startDirectLiveAudioListening(activeSettings, onBargeIn = onBargeInCallback, onAudioCaptured = audioCb)
-                }
-            }
-        }
+        liveAudioRecorder.stopBargeInMonitor()
     }
 
     /**
@@ -304,18 +393,25 @@ class VoiceManager(
         liveAudioRecorder.stopBargeInMonitor()
         androidTtsLipJob?.cancel()
         utteranceTextMap.clear()
+        lastSpeechFinishedAtMs = System.currentTimeMillis()
         val keepListening = _state.value.isLiveSessionActive && activeSettings.continuousVoiceMode
         _state.value = _state.value.copy(
             isSpeaking = false,
             audioLevel = 0f,
-            statusText = if (keepListening) "Listening..." else "Tap the mic to talk live"
+            statusText = if (keepListening) "Ready — listening shortly..." else "Tap the mic to talk live"
         )
         avatarManager.resetMouthToNeutral()
         avatarManager.setState(AvatarState.IDLE, "Standing by")
 
         if (keepListening) {
+            // Mandatory 900ms acoustic decay guard so speaker tail & room echo finish completely before mic opens
             mainHandler.postDelayed({
-                if (_state.value.isLiveSessionActive && !_state.value.isListening && !_state.value.isSpeaking) {
+                if (_state.value.isLiveSessionActive &&
+                    !_state.value.isListening &&
+                    !_state.value.isSpeaking &&
+                    !streamingSpeechInProgress &&
+                    queuedUtterances.get() <= 0
+                ) {
                     val audioCb = onLiveAudioCallback
                     val textCb = onFinalUtteranceCallback
                     if (audioCb != null) {
@@ -324,7 +420,9 @@ class VoiceManager(
                         startListening(activeSettings, wakeWordOnly = false, liveSession = true, onResult = textCb)
                     }
                 }
-            }, 220)
+            }, POST_SPEECH_COOLDOWN_MS)
+        } else if (!_state.value.isLiveSessionActive) {
+            restoreNormalAudioRouting()
         }
     }
 
@@ -347,6 +445,7 @@ class VoiceManager(
             return
         }
 
+        enableCommunicationAudioRouting()
         stopSpeaking(preserveLiveSession = true)
         runCatching { speechRecognizer?.cancel() }
 
@@ -553,7 +652,7 @@ class VoiceManager(
                             partialTranscript = ""
                         )
 
-                        if (spoken.isEmpty()) {
+                        if (spoken.isEmpty() || isLikelySelfEcho(spoken)) {
                             avatarManager.setState(AvatarState.IDLE, "Standing by")
                             return
                         }
@@ -633,6 +732,7 @@ class VoiceManager(
     fun stopListening() {
         liveAudioRecorder.cancel()
         liveAudioRecorder.stopBargeInMonitor()
+        restoreNormalAudioRouting()
         mainHandler.post {
             _state.value = _state.value.copy(
                 isListening = false,
@@ -651,7 +751,10 @@ class VoiceManager(
 
     fun beginStreamingSpeech(settings: YasminSettings) {
         activeSettings = settings
+        // Always mute & stop microphone before speaking so assistant can never hear herself
+        muteAllMicrophonesImmediately()
         stopSpeaking(preserveLiveSession = _state.value.isLiveSessionActive)
+        lastSpokenNormalized = ""
         streamingSpeechInProgress = true
         hasQueuedFirstChunk = false
         queuedUtterances.set(0)
@@ -659,12 +762,12 @@ class VoiceManager(
         if (settings.elevenLabsEnabled) {
             streamingViaElevenLabs = true
             _state.value = _state.value.copy(
+                isListening = false,
                 isSpeaking = true,
                 activeVoiceEngine = "ElevenLabs (${settings.elevenLabsVoiceName})",
                 statusText = "Speaking..."
             )
             avatarManager.setState(AvatarState.SPEAKING, "Speaking")
-            armBargeInIfLive()
             elevenLabsManager.beginStreamingPlayback(
                 voiceId = settings.elevenLabsVoiceId,
                 speed = settings.speechSpeed,
@@ -700,6 +803,7 @@ class VoiceManager(
     fun enqueueStreamingSentence(rawSentence: String) {
         val clean = sanitizeForSpeech(rawSentence)
         if (clean.isBlank()) return
+        recordSpokenEchoReference(clean)
         if (streamingViaElevenLabs) {
             elevenLabsManager.enqueueSentence(clean)
         } else {
@@ -773,17 +877,20 @@ class VoiceManager(
         val cleanText = sanitizeForSpeech(text)
         if (cleanText.isBlank()) return
 
+        muteAllMicrophonesImmediately()
         stopSpeaking(preserveLiveSession = _state.value.isLiveSessionActive)
+        lastSpokenNormalized = ""
+        recordSpokenEchoReference(cleanText)
 
         if (settings.elevenLabsEnabled) {
             scope.launch {
                 _state.value = _state.value.copy(
+                    isListening = false,
                     isSpeaking = true,
                     activeVoiceEngine = "ElevenLabs (${settings.elevenLabsVoiceName})",
                     statusText = "Speaking..."
                 )
                 avatarManager.setState(AvatarState.SPEAKING, "Speaking")
-                armBargeInIfLive()
 
                 val result = elevenLabsManager.speak(
                     text = cleanText,
@@ -824,18 +931,30 @@ class VoiceManager(
     private fun configureTtsForPreset(preset: VoicePreset, settings: YasminSettings) {
         val engine = tts ?: return
         if (!ttsReady) return
+        if (_systemVoices.value.isEmpty()) {
+            refreshSystemVoices()
+        }
 
+        val allEngineVoices = runCatching { engine.voices }.getOrNull().orEmpty()
         val chosenVoiceObj = if (settings.selectedSystemVoiceName.isNotBlank()) {
-            runCatching { engine.voices?.firstOrNull { it.name == settings.selectedSystemVoiceName } }.getOrNull()
+            allEngineVoices.firstOrNull { it.name == settings.selectedSystemVoiceName }
         } else {
-            val targetLang = when (settings.language) {
-                YasminLanguage.HINDI -> "hi"
-                else -> "en"
+            val preferredLangs = when (settings.language) {
+                YasminLanguage.HINDI -> listOf("hi", "en")
+                YasminLanguage.ENGLISH -> listOf("en", "hi")
+                YasminLanguage.HINGLISH, YasminLanguage.AUTO -> listOf("hi", "en")
             }
-            val matching = _systemVoices.value.firstOrNull {
-                it.localeTag.startsWith(targetLang) && it.gender == preset.gender
+            var matchedItem: SystemTtsVoiceItem? = null
+            for (langPrefix in preferredLangs) {
+                matchedItem = _systemVoices.value.firstOrNull {
+                    it.localeTag.startsWith(langPrefix) && it.gender == preset.gender
+                }
+                if (matchedItem != null) break
             }
-            matching?.let { m -> runCatching { engine.voices?.firstOrNull { it.name == m.voiceName } }.getOrNull() }
+            if (matchedItem == null) {
+                matchedItem = _systemVoices.value.firstOrNull { it.gender == preset.gender }
+            }
+            matchedItem?.let { m -> allEngineVoices.firstOrNull { it.name == m.voiceName } }
         }
 
         if (chosenVoiceObj != null) {
@@ -849,7 +968,13 @@ class VoiceManager(
             engine.language = locale
         }
 
-        val combinedPitch = (preset.pitchMultiplier * settings.voicePitch).coerceIn(0.55f, 1.50f)
+        // Distinct Male vs Female pitch baseline so changing gender or voice preset is immediately audible
+        val genderBias = if (chosenVoiceObj == null) {
+            if (preset.gender == VoiceGender.MALE) 0.84f else 1.08f
+        } else {
+            1.0f
+        }
+        val combinedPitch = (preset.pitchMultiplier * settings.voicePitch * genderBias).coerceIn(0.55f, 1.55f)
         engine.setPitch(combinedPitch)
         val effectiveRate = (settings.speechSpeed * preset.rateMultiplier).coerceIn(0.60f, 1.85f)
         engine.setSpeechRate(effectiveRate)
@@ -899,6 +1024,9 @@ class VoiceManager(
         androidTtsLipJob?.cancel()
         elevenLabsManager.stopPlayback()
         runCatching { tts?.stop() }
+        if (!preserveLiveSession) {
+            restoreNormalAudioRouting()
+        }
         _state.value = _state.value.copy(
             isSpeaking = false,
             isLiveSessionActive = if (preserveLiveSession) _state.value.isLiveSessionActive else false,
@@ -917,6 +1045,7 @@ class VoiceManager(
     fun shutdown() {
         stopListening()
         stopSpeaking(preserveLiveSession = false)
+        restoreNormalAudioRouting()
         runCatching { speechRecognizer?.destroy() }
         runCatching { tts?.shutdown() }
     }

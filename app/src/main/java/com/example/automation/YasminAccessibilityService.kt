@@ -6,6 +6,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +28,55 @@ class YasminAccessibilityService : AccessibilityService() {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        private val _lastAutomationStatus = MutableStateFlow<String?>(null)
+        val lastAutomationStatus: StateFlow<String?> = _lastAutomationStatus.asStateFlow()
+
+        // Strictly flag-gated auto-clickers: NEVER click anything unless armed by an explicit user command
+        @Volatile private var waSendArmedUntilMs: Long = 0L
+        @Volatile private var waTargetLabel: String = ""
+        @Volatile private var ytPlayArmedUntilMs: Long = 0L
+        @Volatile private var ytTargetQuery: String = ""
+
         fun getInstance(): YasminAccessibilityService? = activeInstance
+
+        fun armWhatsAppAutoSend(contactLabel: String, timeoutMs: Long = 10_000L) {
+            waTargetLabel = contactLabel
+            waSendArmedUntilMs = System.currentTimeMillis() + timeoutMs
+            activeInstance?.scheduleAutomationPoll()
+        }
+
+        fun armYouTubeAutoPlay(query: String, timeoutMs: Long = 15_000L) {
+            ytTargetQuery = query
+            ytPlayArmedUntilMs = System.currentTimeMillis() + timeoutMs
+            activeInstance?.scheduleAutomationPoll()
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            val waActive = now < waSendArmedUntilMs
+            val ytActive = now < ytPlayArmedUntilMs
+            if (!waActive && !ytActive) return
+
+            if (waActive && tryClickWhatsAppSend()) {
+                waSendArmedUntilMs = 0L
+                _lastAutomationStatus.value = "$waTargetLabel ko WhatsApp message bhej diya."
+            }
+            if (ytActive && tryClickFirstRealYouTubeVideo()) {
+                ytPlayArmedUntilMs = 0L
+            }
+
+            if (System.currentTimeMillis() < waSendArmedUntilMs || System.currentTimeMillis() < ytPlayArmedUntilMs) {
+                mainHandler.postDelayed(this, 500L)
+            }
+        }
+    }
+
+    internal fun scheduleAutomationPoll() {
+        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.postDelayed(pollRunnable, 450L)
     }
 
     override fun onServiceConnected() {
@@ -35,16 +85,118 @@ class YasminAccessibilityService : AccessibilityService() {
         _isRunning.value = true
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val now = System.currentTimeMillis()
+        val pkg = event?.packageName?.toString().orEmpty()
+        if (now < waSendArmedUntilMs && (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b" || pkg.isEmpty())) {
+            if (tryClickWhatsAppSend()) {
+                waSendArmedUntilMs = 0L
+                _lastAutomationStatus.value = "$waTargetLabel ko WhatsApp message bhej diya."
+            }
+        }
+        if (now < ytPlayArmedUntilMs && (pkg == "com.google.android.youtube" || pkg.isEmpty())) {
+            if (tryClickFirstRealYouTubeVideo()) {
+                ytPlayArmedUntilMs = 0L
+            }
+        }
+    }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(pollRunnable)
         if (activeInstance === this) {
             activeInstance = null
         }
         _isRunning.value = false
+    }
+
+    private fun tryClickWhatsAppSend(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val rootPkg = root.packageName?.toString().orEmpty()
+        if (rootPkg != "com.whatsapp" && rootPkg != "com.whatsapp.w4b") return false
+
+        val sendIds = listOf("com.whatsapp:id/send", "com.whatsapp.w4b:id/send")
+        for (id in sendIds) {
+            val matches = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull().orEmpty()
+            for (node in matches) {
+                if (node.isVisibleToUser && node.isEnabled && clickNodeOrBounds(node)) {
+                    return true
+                }
+            }
+        }
+        // Fallback: contentDescription == "Send"
+        val sendByDesc = findExactDescNode(root, "send")
+        if (sendByDesc != null && sendByDesc.isVisibleToUser && sendByDesc.isEnabled) {
+            return clickNodeOrBounds(sendByDesc)
+        }
+        return false
+    }
+
+    private fun findExactDescNode(node: AccessibilityNodeInfo?, targetLower: String): AccessibilityNodeInfo? {
+        if (node == null || node.isPassword) return null
+        val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+        if (desc == targetLower && node.isClickable) return node
+        for (i in 0 until node.childCount) {
+            val found = findExactDescNode(node.getChild(i), targetLower)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun tryClickFirstRealYouTubeVideo(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val rootPkg = root.packageName?.toString().orEmpty()
+        if (rootPkg != "com.google.android.youtube") return false
+
+        val dm = resources.displayMetrics
+        val minTopPx = (dm.heightPixels * 0.14f).toInt()
+        val videoNode = findFirstNonAdYouTubeVideo(root, minTopPx) ?: return false
+        val title = (videoNode.contentDescription ?: videoNode.text)?.toString()?.trim()?.take(70).orEmpty()
+        val clicked = clickNodeOrBounds(videoNode)
+        if (clicked) {
+            _lastAutomationStatus.value = if (title.isNotBlank()) "Chala diya: $title" else "Chala diya: $ytTargetQuery"
+        }
+        return clicked
+    }
+
+    private fun findFirstNonAdYouTubeVideo(node: AccessibilityNodeInfo?, minTopPx: Int): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        val desc = node.contentDescription?.toString().orEmpty()
+        val text = node.text?.toString().orEmpty()
+        val combined = "$desc $text".trim()
+        val lower = combined.lowercase()
+
+        // Skip ads, sponsored cards, shorts shelf, search bar & action buttons
+        val isAdOrShorts = lower.contains("sponsored") ||
+            lower.contains("promoted") ||
+            lower.contains("shorts") ||
+            Regex("\\bad\\b").containsMatchIn(lower) ||
+            lower.contains("visit advertiser") ||
+            lower.contains("subscribe") ||
+            lower.contains("search youtube")
+
+        if (!isAdOrShorts && combined.length >= 18) {
+            val looksLikeRealVideo = lower.contains("views") ||
+                lower.contains("minute") ||
+                lower.contains("second") ||
+                lower.contains("hour") ||
+                lower.contains("ago") ||
+                lower.contains("play video")
+            if (looksLikeRealVideo) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.top >= minTopPx && rect.width() >= 180 && rect.height() >= 80) {
+                    return node
+                }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val found = findFirstNonAdYouTubeVideo(node.getChild(i), minTopPx)
+            if (found != null) return found
+        }
+        return null
     }
 
     fun readVisibleScreenText(maxLines: Int = 30): List<String> {

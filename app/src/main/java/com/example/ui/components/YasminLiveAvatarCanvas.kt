@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -95,32 +96,25 @@ fun YasminLiveAvatarCanvas(
         }
     }
 
-    // Smooth 30–60 FPS animation & spring-interpolation ticker
-    LaunchedEffect(
-        settings.characterAnimationEnabled,
-        settings.naturalBlinkingEnabled,
-        settings.idleAnimationEnabled,
-        settings.facialExpressionsEnabled,
-        settings.speakingGesturesEnabled,
-        settings.speakingAnimationEnabled,
-        settings.eyeContactEnabled,
-        settings.lipSyncEnabled,
-        frameDelayMs,
-        snapshot.state,
-        snapshot.visemeFrame,
-        snapshot.greetingPulseId
-    ) {
+    val currentSnapshot by rememberUpdatedState(snapshot)
+    val currentSettings by rememberUpdatedState(settings)
+
+    // Steady 30–60 FPS animation & spring-interpolation ticker (never cancelled by viseme changes!)
+    LaunchedEffect(frameDelayMs) {
         var nextBlinkAt = timeSec + 2.4f + Random.nextFloat() * 2.5f
         var blinkPhase = -1f
         val dt = frameDelayMs / 1000f
 
         while (isActive) {
-            if (settings.characterAnimationEnabled) {
+            val snap = currentSnapshot
+            val cfg = currentSettings
+
+            if (cfg.characterAnimationEnabled) {
                 timeSec += dt
             }
 
             // Organic natural blinking (fast close 90ms, smooth open 135ms)
-            if (settings.characterAnimationEnabled && settings.naturalBlinkingEnabled && snapshot.state != AvatarState.SLEEPING) {
+            if (cfg.characterAnimationEnabled && cfg.naturalBlinkingEnabled && snap.state != AvatarState.SLEEPING) {
                 if (blinkPhase < 0f && timeSec >= nextBlinkAt) {
                     blinkPhase = 0f
                 }
@@ -136,17 +130,17 @@ fun YasminLiveAvatarCanvas(
                         }
                     }
                 }
-            } else if (snapshot.state == AvatarState.SLEEPING) {
+            } else if (snap.state == AvatarState.SLEEPING) {
                 blinkAmount = lerpFloat(blinkAmount, 1f, 0.18f)
             } else {
                 blinkAmount = lerpFloat(blinkAmount, 0f, 0.25f)
             }
 
             // Target viseme parameters (immediately closes to NEUTRAL on stop or interruption)
-            val isSpeakingActive = snapshot.state == AvatarState.SPEAKING &&
-                settings.lipSyncEnabled &&
-                settings.speakingAnimationEnabled
-            val targetViseme: VisemeFrame = if (isSpeakingActive) snapshot.visemeFrame else VisemeFrame.NEUTRAL
+            val isSpeakingActive = snap.state == AvatarState.SPEAKING &&
+                cfg.lipSyncEnabled &&
+                cfg.speakingAnimationEnabled
+            val targetViseme: VisemeFrame = if (isSpeakingActive) snap.visemeFrame else VisemeFrame.NEUTRAL
 
             // Fast crisp interpolation for accurate real-time lip sync
             val lipLerp = if (targetViseme.viseme == Viseme.NEUTRAL) 0.45f else 0.38f
@@ -159,9 +153,9 @@ fun YasminLiveAvatarCanvas(
             smoothLowerLipTuck = lerpFloat(smoothLowerLipTuck, targetViseme.lowerLipTuck, lipLerp)
 
             // Emotional state expression & gesture targets
-            val exprOn = settings.facialExpressionsEnabled
-            val idleOn = settings.idleAnimationEnabled && settings.characterAnimationEnabled
-            val targetSmile = if (!exprOn) 0.18f else when (snapshot.state) {
+            val exprOn = cfg.facialExpressionsEnabled
+            val idleOn = cfg.idleAnimationEnabled && cfg.characterAnimationEnabled
+            val targetSmile = if (!exprOn) 0.18f else when (snap.state) {
                 AvatarState.GREETING -> 0.88f
                 AvatarState.HAPPY -> 0.92f
                 AvatarState.SPEAKING -> 0.34f
@@ -173,31 +167,31 @@ fun YasminLiveAvatarCanvas(
                 AvatarState.IDLE -> 0.28f + if (idleOn) (sin(timeSec * 0.45f) * 0.14f).coerceAtLeast(0f) else 0f
             }
 
-            val targetBrowLift = if (!exprOn) 0f else when (snapshot.state) {
+            val targetBrowLift = if (!exprOn) 0f else when (snap.state) {
                 AvatarState.GREETING, AvatarState.HAPPY -> 0.45f
                 AvatarState.LISTENING, AvatarState.INTERRUPTED -> 0.35f
                 AvatarState.SPEAKING -> 0.18f + smoothJawOpen * 0.25f
                 else -> 0f
             }
 
-            val targetBrowConcern = if (!exprOn) 0f else when (snapshot.state) {
+            val targetBrowConcern = if (!exprOn) 0f else when (snap.state) {
                 AvatarState.ERROR, AvatarState.CONFUSED -> 0.78f
                 AvatarState.THINKING, AvatarState.PROCESSING -> 0.32f
                 else -> 0f
             }
 
-            val targetHeadTilt = if (!settings.characterAnimationEnabled) 0f else when (snapshot.state) {
+            val targetHeadTilt = if (!cfg.characterAnimationEnabled) 0f else when (snap.state) {
                 AvatarState.THINKING, AvatarState.PROCESSING -> 7.2f + sin(timeSec * 0.8f) * 1.1f
                 AvatarState.LISTENING -> -3.2f + sin(timeSec * 1.6f) * 1.4f
                 AvatarState.GREETING -> -4.5f + sin(timeSec * 2.4f) * 2.0f
-                AvatarState.SPEAKING -> if (settings.speakingAnimationEnabled) sin(timeSec * 2.1f) * 3.4f else 0f
+                AvatarState.SPEAKING -> if (cfg.speakingAnimationEnabled) sin(timeSec * 2.1f) * 3.4f else 0f
                 AvatarState.HAPPY -> sin(timeSec * 2.0f) * 4.0f
                 AvatarState.ERROR, AvatarState.CONFUSED -> 5.5f
                 AvatarState.INTERRUPTED -> 0f
                 else -> if (idleOn) sin(timeSec * 0.65f) * 2.4f else 0f
             }
 
-            val targetHeadYaw = if (!idleOn) 0f else when (snapshot.state) {
+            val targetHeadYaw = if (!idleOn) 0f else when (snap.state) {
                 AvatarState.SPEAKING -> sin(timeSec * 1.35f) * 0.55f
                 AvatarState.THINKING -> 0.65f
                 AvatarState.LISTENING -> 0f
@@ -205,27 +199,27 @@ fun YasminLiveAvatarCanvas(
             }
 
             val targetGazeX = when {
-                snapshot.state == AvatarState.THINKING || snapshot.state == AvatarState.PROCESSING -> 0.72f
-                snapshot.state == AvatarState.CONFUSED -> -0.55f
-                !settings.eyeContactEnabled -> sin(timeSec * 0.55f) * 0.45f
+                snap.state == AvatarState.THINKING || snap.state == AvatarState.PROCESSING -> 0.72f
+                snap.state == AvatarState.CONFUSED -> -0.55f
+                !cfg.eyeContactEnabled -> sin(timeSec * 0.55f) * 0.45f
                 else -> 0f // Locked directly on the user
             }
             val targetGazeY = when {
-                snapshot.state == AvatarState.THINKING || snapshot.state == AvatarState.PROCESSING -> -0.45f
-                snapshot.state == AvatarState.SLEEPING -> 0.5f
+                snap.state == AvatarState.THINKING || snap.state == AvatarState.PROCESSING -> -0.45f
+                snap.state == AvatarState.SLEEPING -> 0.5f
                 else -> 0f
             }
 
-            val targetWave = if (snapshot.state == AvatarState.GREETING && settings.characterAnimationEnabled) 1f else 0f
+            val targetWave = if (snap.state == AvatarState.GREETING && cfg.characterAnimationEnabled) 1f else 0f
             val targetSpeakGest = if (
-                snapshot.state == AvatarState.SPEAKING &&
-                settings.speakingGesturesEnabled &&
-                settings.speakingAnimationEnabled &&
-                settings.characterAnimationEnabled
+                snap.state == AvatarState.SPEAKING &&
+                cfg.speakingGesturesEnabled &&
+                cfg.speakingAnimationEnabled &&
+                cfg.characterAnimationEnabled
             ) 0.72f + smoothJawOpen * 0.28f else 0f
             val targetThinkPose = if (
-                (snapshot.state == AvatarState.THINKING || snapshot.state == AvatarState.PROCESSING) &&
-                settings.characterAnimationEnabled
+                (snap.state == AvatarState.THINKING || snap.state == AvatarState.PROCESSING) &&
+                cfg.characterAnimationEnabled
             ) 0.85f else 0f
 
             smoothSmile = lerpFloat(smoothSmile, targetSmile, 0.14f)
@@ -563,12 +557,17 @@ private fun DrawScope.drawExpressiveEye(
         center = Offset(ix + irisR * 0.28f, iy + irisR * 0.26f)
     )
 
-    // Upper eyeliner + delicate winged lash tip
+    // Upper eyeliner + symmetrical winged lash tip on outer corner of BOTH eyes
     val upperLash = Path().apply {
-        moveTo(cx - eyeW * 1.05f, cy + u * 0.01f)
-        cubicTo(cx - eyeW * 0.45f, cy - eyeH * 1.20f, cx + eyeW * 0.45f, cy - eyeH * 1.20f, cx + eyeW * 1.05f, cy + u * 0.01f)
-        // Winged flick on outer corner
-        lineTo(cx + dir * eyeW * 1.22f, cy - eyeH * 0.26f)
+        if (isLeft) {
+            moveTo(cx - eyeW * 1.22f, cy - eyeH * 0.26f)
+            lineTo(cx - eyeW * 1.05f, cy + u * 0.01f)
+            cubicTo(cx - eyeW * 0.45f, cy - eyeH * 1.20f, cx + eyeW * 0.45f, cy - eyeH * 1.20f, cx + eyeW * 1.05f, cy + u * 0.01f)
+        } else {
+            moveTo(cx - eyeW * 1.05f, cy + u * 0.01f)
+            cubicTo(cx - eyeW * 0.45f, cy - eyeH * 1.20f, cx + eyeW * 0.45f, cy - eyeH * 1.20f, cx + eyeW * 1.05f, cy + u * 0.01f)
+            lineTo(cx + eyeW * 1.22f, cy - eyeH * 0.26f)
+        }
     }
     drawPath(
         upperLash,
@@ -635,8 +634,8 @@ private fun DrawScope.drawArticulatedVisemeMouth(
     smile: Float,
     palette: AvatarPalette
 ) {
-    val halfW = u * (0.24f * mouthWidth * (1f - lipRound * 0.34f)).coerceIn(0.11f * u, 0.33f * u)
-    val openH = u * (jawOpen * 0.27f).coerceIn(0f, 0.30f * u)
+    val halfW = (u * 0.24f * mouthWidth * (1f - lipRound * 0.34f)).coerceIn(0.11f * u, 0.33f * u)
+    val openH = (u * jawOpen * 0.27f).coerceIn(0f, 0.30f * u)
     val cornerLift = -smile * u * 0.058f * (1f - lipRound * 0.7f)
 
     // 1. Oral cavity, Upper Teeth, and Tongue when mouth is open

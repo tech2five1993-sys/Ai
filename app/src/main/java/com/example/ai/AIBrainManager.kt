@@ -18,7 +18,8 @@ data class BrainTurnResult(
     val providerUsed: String,
     val plannedAction: PlannedAction? = null,
     val screenSteps: List<ScreenStepAction> = emptyList(),
-    val rememberedTask: Pair<String, String>? = null
+    val rememberedTask: Pair<String, String>? = null,
+    val isSilentAudio: Boolean = false
 )
 
 class AIBrainManager(
@@ -101,19 +102,32 @@ class AIBrainManager(
             baseSystem
         }
         return try {
+            var suppressStream = false
             val (rawReply, providerUsed) = geminiManager.streamAudioLiveReply(
                 wavAudioBytes = wavAudioBytes,
                 systemInstruction = systemInstruction,
                 historyMessages = historyMessages,
                 attachedScreenBitmap = sharedScreenBitmap,
                 onDelta = { delta ->
-                    // Never speak internal [[...]] control tags out loud
-                    if (!delta.contains("[[")) onDelta?.invoke(delta)
+                    if (delta.contains("[[")) suppressStream = true
+                    if (!suppressStream) onDelta?.invoke(delta)
                 },
                 onChunk = { partial ->
-                    onStreamChunk(stripControlTags(partial))
+                    if (!partial.trim().startsWith("[[SILENT")) {
+                        onStreamChunk(stripControlTags(partial))
+                    }
                 }
             )
+            if (rawReply.contains("[[SILENT]]", ignoreCase = true) ||
+                stripControlTags(rawReply).equals("SILENT", ignoreCase = true)
+            ) {
+                avatarManager.setState(AvatarState.IDLE, "Standing by")
+                return BrainTurnResult(
+                    replyText = "",
+                    providerUsed = providerUsed,
+                    isSilentAudio = true
+                )
+            }
             val extractedAction = extractActionTag(rawReply)
             val screenSteps = ScreenTaskExecutor.parseScreenSteps(rawReply)
             val rememberedTask = extractRememberTaskTag(rawReply)
@@ -138,6 +152,7 @@ class AIBrainManager(
         ScreenTaskExecutor.stripScreenSteps(text)
             .replace(ACTION_TAG_REGEX, "")
             .replace(REMEMBER_TASK_REGEX, "")
+            .replace("[[SILENT]]", "", ignoreCase = true)
             .replace("[[ACTION:", "")
             .replace("[[SCREEN_STEP:", "")
             .replace("[[REMEMBER_TASK:", "")
@@ -152,7 +167,7 @@ class AIBrainManager(
 
     private fun extractActionTag(rawText: String): PlannedAction? {
         val match = ACTION_TAG_REGEX.find(rawText) ?: return null
-        val type = match.groupValues.getOrNull(1)?.trim().orEmpty()
+        val type = match.groupValues.getOrNull(1)?.trim()?.uppercase().orEmpty()
         val target = match.groupValues.getOrNull(2)?.trim().orEmpty()
         val param = match.groupValues.getOrNull(3)?.trim().orEmpty()
         if (type.isBlank() || type == "NONE") return null
@@ -162,14 +177,23 @@ class AIBrainManager(
             target = target,
             parameter = param,
             summary = when (type) {
+                "SET_TORCH" -> "Torch ${if (target.equals("off", true)) "OFF" else "ON"}"
+                "SET_VOLUME" -> "Set Volume ($target)"
+                "GET_TIME" -> "Check live time & date"
+                "GET_BATTERY" -> "Check battery & charging status"
                 "MAKE_CALL" -> "Call $target"
+                "ANSWER_CALL" -> "Answer incoming call"
+                "END_CALL" -> "End active call"
                 "SEND_WHATSAPP" -> "WhatsApp $target: $param"
+                "SEND_SMS" -> "SMS $target: $param"
                 "REPLY_NOTIFICATION" -> "Reply to $target: $param"
                 "PLAY_YOUTUBE" -> "Play '$target' on YouTube"
                 "READ_NOTIFICATIONS" -> "Read recent notifications"
+                "GET_LOCATION" -> "Check GPS location"
                 else -> "Open $target"
             },
-            requiresConfirmation = true
+            // Execute live voice commands immediately hands-free!
+            requiresConfirmation = false
         )
     }
 
@@ -208,6 +232,56 @@ class AIBrainManager(
                     requiresConfirmation = false
                 )
             }
+        }
+
+        // 0a. Torch / Flashlight, Volume, Live Time & Date, Accurate Battery
+        if (lower.contains("torch") || lower.contains("flashlight") || lower.contains("flash light") || lower.contains("light jalao") || lower.contains("light band")) {
+            val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("bujha") || lower.contains("close")
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "SET_TORCH",
+                target = if (turnOff) "off" else "on",
+                summary = if (turnOff) "Turn OFF flashlight" else "Turn ON flashlight",
+                requiresConfirmation = false
+            )
+        }
+        if (lower.contains("volume") || lower.contains("awaaz") || lower.contains("awaz") || lower.contains("sound") || lower.contains("mute")) {
+            val pctMatch = Regex("(\\d{1,3})").find(lower)?.groupValues?.get(1)
+            val volTarget = when {
+                pctMatch != null -> pctMatch
+                lower.contains("mute") || lower.contains("silent") -> "mute"
+                lower.contains("full") || lower.contains("max") -> "max"
+                lower.contains("kam") || lower.contains("down") || lower.contains("decrease") || lower.contains("low") -> "down"
+                lower.contains("badha") || lower.contains("up") || lower.contains("increase") || lower.contains("high") -> "up"
+                else -> null
+            }
+            if (volTarget != null) {
+                return PlannedAction(
+                    id = UUID.randomUUID().toString(),
+                    actionType = "SET_VOLUME",
+                    target = volTarget,
+                    summary = "Set volume ($volTarget)",
+                    requiresConfirmation = false
+                )
+            }
+        }
+        if (lower.contains("time kya") || lower.contains("kitne baje") || lower.contains("what time") || lower.contains("current time") || lower.contains("aaj ki tarikh") || lower.contains("aaj kya date")) {
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "GET_TIME",
+                target = "Current Time",
+                summary = "Get real device time & date",
+                requiresConfirmation = false
+            )
+        }
+        if (lower.contains("battery") || lower.contains("kitna charge") || lower.contains("charge kitna")) {
+            return PlannedAction(
+                id = UUID.randomUUID().toString(),
+                actionType = "GET_BATTERY",
+                target = "Battery",
+                summary = "Check accurate battery & charging status",
+                requiresConfirmation = false
+            )
         }
 
         // 0b. Answer / End Call, Bluetooth, Location, SMS
