@@ -61,6 +61,7 @@ import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.NeonRoseError
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.YasminViewModel
 
@@ -147,7 +148,7 @@ fun VoiceAssistantScreen(
                     Text(
                         text = if (settings.elevenLabsEnabled) "ElevenLabs" else "Android TTS",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        color = ElectricViolet,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
@@ -287,7 +288,7 @@ fun VoiceAssistantScreen(
                 Text(
                     text = if (heard.isBlank()) "Say something in Hindi, English, or Hinglish..." else "You: $heard",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (heard.isBlank()) MistLavender else Color.White
+                    color = if (heard.isBlank()) MistLavender else StarlightWhite
                 )
                 if (chatState.streamingReply.isNotBlank() || chatState.lastVoiceReply.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))

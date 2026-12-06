@@ -78,6 +78,7 @@ import com.example.ui.theme.DeepRoyalContainer
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GlowingBorderColor
+import com.example.ui.theme.NeumorphicOnAccentWhite
 import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.NeonRoseError
@@ -358,7 +359,7 @@ fun ChatScreen(
                         .background(ElectricViolet)
                         .testTag("chat_send_btn")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = StarlightWhite)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = NeumorphicOnAccentWhite)
                 }
             }
         }

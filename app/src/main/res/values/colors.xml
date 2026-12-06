@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="yasmin_obsidian">#07060C</color>
-    <color name="yasmin_violet">#A855F7</color>
-    <color name="yasmin_cyan">#38BDF8</color>
+    <color name="yasmin_obsidian">#EEF2F9</color>
+    <color name="yasmin_violet">#4E7BF2</color>
+    <color name="yasmin_cyan">#3B82F6</color>
 </resources>

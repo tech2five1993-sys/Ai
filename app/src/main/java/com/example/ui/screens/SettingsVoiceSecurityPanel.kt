@@ -58,6 +58,7 @@ import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.GlowingBorderColor
 import com.example.ui.theme.MistLavender
 import com.example.ui.theme.NeonRoseError
+import com.example.ui.theme.NeumorphicOnAccentWhite
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
@@ -285,11 +286,11 @@ fun VoiceSecuritySubPanel(viewModel: YasminViewModel) {
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
-                                    if (enroll.isRecording) listOf(TelemetryCyan, Color(0xFF0369A1))
-                                    else listOf(ElectricViolet, DeepRoyalContainer)
+                                    if (enroll.isRecording) listOf(TelemetryCyan, ElectricViolet)
+                                    else listOf(ElectricViolet, Color(0xFF3962D6))
                                 )
                             )
-                            .border(2.dp, StarlightWhite.copy(alpha = 0.55f), CircleShape)
+                            .border(2.dp, NeumorphicOnAccentWhite.copy(alpha = 0.7f), CircleShape)
                             .clickable(enabled = !enroll.isRecording && currentCount < 5) {
                                 requestAndRecordSample()
                             }
@@ -299,7 +300,7 @@ fun VoiceSecuritySubPanel(viewModel: YasminViewModel) {
                         Icon(
                             imageVector = Icons.Filled.Mic,
                             contentDescription = "Record sample",
-                            tint = StarlightWhite,
+                            tint = NeumorphicOnAccentWhite,
                             modifier = Modifier.size(32.dp)
                         )
                     }
