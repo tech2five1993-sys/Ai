@@ -7,7 +7,9 @@ import com.example.core.VoicePreset
 import com.example.core.YasminSettings
 import com.example.ui.screens.SettingsNavigationState
 import com.example.ui.screens.SettingsRoute
+import com.example.voice.LiveAudioRecorder
 import com.example.voice.VoiceLatencyTracker
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -29,7 +31,7 @@ class VoiceAndNavigationTest {
     @Test
     fun voiceLatencyTracker_measuresWebSocketTurnAndBargeInMetrics() {
         VoiceLatencyTracker.markWsConnectStart()
-        VoiceLatencyTracker.markWsConnected("models/gemini-2.5-flash-native-audio-preview-12-2025")
+        VoiceLatencyTracker.markWsConnected("models/gemini-3.8-live")
 
         val connectedSnap = VoiceLatencyTracker.snapshot.value
         assertTrue(connectedSnap.wsConnected)
@@ -67,6 +69,59 @@ class VoiceAndNavigationTest {
                 assertEquals("Puck", resolved)
             }
         }
+    }
+
+    @Test
+    fun gemini38LiveProtocol_usesOfficialVadConfigAndModernRealtimeInput() {
+        assertEquals("models/gemini-3.8-live", GeminiLiveWebSocketClient.LIVE_AUDIO_MODELS.first())
+
+        val setup38 = JSONObject(
+            GeminiLiveWebSocketClient.buildSetupMessage(
+                modelId = "models/gemini-3.8-live",
+                systemInstruction = "You are YASMIN.",
+                voiceName = "Aoede"
+            )
+        ).getJSONObject("setup")
+
+        assertEquals("models/gemini-3.8-live", setup38.getString("model"))
+        val rtConfig = setup38.getJSONObject("realtimeInputConfig")
+        assertEquals("START_OF_ACTIVITY_INTERRUPTS", rtConfig.getString("activityHandling"))
+        val vad = rtConfig.getJSONObject("automaticActivityDetection")
+        assertFalse(vad.getBoolean("disabled"))
+        assertEquals("START_SENSITIVITY_LOW", vad.getString("startOfSpeechSensitivity"))
+        assertEquals("END_SENSITIVITY_LOW", vad.getString("endOfSpeechSensitivity"))
+        assertEquals(240, vad.getInt("prefixPaddingMs"))
+        assertEquals(1100, vad.getInt("silenceDurationMs"))
+
+        // Legacy 2.0 fallback omits realtimeInputConfig for compatibility
+        val setup20 = JSONObject(
+            GeminiLiveWebSocketClient.buildSetupMessage(
+                modelId = "models/gemini-2.0-flash-live-001",
+                systemInstruction = "You are YASMIN.",
+                voiceName = "Aoede"
+            )
+        ).getJSONObject("setup")
+        assertFalse(setup20.has("realtimeInputConfig"))
+
+        // Official realtimeInput.audio + audioStreamEnd (not deprecated mediaChunks)
+        val audioPayload = JSONObject(GeminiLiveWebSocketClient.buildRealtimeAudioPayload("AAAA"))
+        val rtAudio = audioPayload.getJSONObject("realtimeInput")
+        assertFalse(rtAudio.has("mediaChunks"))
+        assertEquals("audio/pcm;rate=16000", rtAudio.getJSONObject("audio").getString("mimeType"))
+        assertEquals("AAAA", rtAudio.getJSONObject("audio").getString("data"))
+
+        val endPayload = JSONObject(GeminiLiveWebSocketClient.buildAudioStreamEndPayload())
+        assertTrue(endPayload.getJSONObject("realtimeInput").getBoolean("audioStreamEnd"))
+    }
+
+    @Test
+    fun liveAudioRecorder_zcrFilterAcceptsSpeechAndRejectsRumbleOrFanHiss() {
+        // 640 samples (40ms @ 16kHz): ~52 zero crossings = 0.081 ZCR (natural vocal band)
+        assertTrue(LiveAudioRecorder.isHumanSpeechZcr(zeroCrossings = 52, sampleCount = 640))
+        // Low-frequency rumble/thump: 3 crossings = 0.0047 ZCR -> rejected
+        assertFalse(LiveAudioRecorder.isHumanSpeechZcr(zeroCrossings = 3, sampleCount = 640))
+        // High-frequency fan/static hiss: 288 crossings = 0.45 ZCR -> rejected
+        assertFalse(LiveAudioRecorder.isHumanSpeechZcr(zeroCrossings = 288, sampleCount = 640))
     }
 
     @Test

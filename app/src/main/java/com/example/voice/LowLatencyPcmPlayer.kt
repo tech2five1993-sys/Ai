@@ -39,6 +39,7 @@ class LowLatencyPcmPlayer {
     private var pcmChannel: Channel<ByteArray>? = null
     private val isPlayingFlag = AtomicBoolean(false)
     private val activeGeneration = AtomicLong(0L)
+    private val lastAudioStoppedAtMs = AtomicLong(0L)
 
     @Volatile private var currentVolume: Float = 1.0f
     @Volatile private var mouthSensitivity: Float = 1.05f
@@ -48,6 +49,13 @@ class LowLatencyPcmPlayer {
     @Volatile private var onPlaybackDrained: (() -> Unit)? = null
 
     fun isPlaying(): Boolean = isPlayingFlag.get()
+
+    /** True while audio is playing OR within the room-echo decay window after playback ends. */
+    fun isPlayingOrEchoCoolingDown(cooldownMs: Long = 700L): Boolean {
+        if (isPlayingFlag.get()) return true
+        val stoppedAt = lastAudioStoppedAtMs.get()
+        return stoppedAt > 0L && (System.currentTimeMillis() - stoppedAt) < cooldownMs
+    }
 
     fun configureCallbacks(
         volume: Float,
@@ -78,7 +86,7 @@ class LowLatencyPcmPlayer {
         val bufferSize = (minBuf * 2).coerceAtLeast(7680)
 
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -114,8 +122,9 @@ class LowLatencyPcmPlayer {
                 for (chunk in channel) {
                     if (!isActive || activeGeneration.get() != gen) break
                     if (chunk.isEmpty()) {
-                        // Sentinel empty chunk indicates turnComplete -> smooth mouth close
+                        // Sentinel empty chunk indicates turnComplete -> smooth mouth close + echo decay stamp
                         isPlayingFlag.set(false)
+                        lastAudioStoppedAtMs.set(System.currentTimeMillis())
                         withContext(Dispatchers.Main) {
                             onAudioLevel?.invoke(0f)
                             onViseme?.invoke(VisemeFrame.NEUTRAL)
@@ -176,6 +185,9 @@ class LowLatencyPcmPlayer {
     fun flushImmediately(scope: CoroutineScope? = null) {
         val started = System.currentTimeMillis()
         val wasPlaying = isPlayingFlag.getAndSet(false)
+        if (wasPlaying) {
+            lastAudioStoppedAtMs.set(System.currentTimeMillis())
+        }
         // Drain any buffered PCM packets immediately
         pcmChannel?.let { ch ->
             while (ch.tryReceive().isSuccess) {

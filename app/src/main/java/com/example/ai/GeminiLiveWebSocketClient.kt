@@ -24,16 +24,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Persistent bidirectional WebSocket client for the official Gemini Multimodal Live API
- * (`BidiGenerateContent` v1beta).
+ * Persistent bidirectional WebSocket client compliant with the official Gemini Live API
+ * (`BidiGenerateContent` v1beta) specification for Gemini 3.8 Live & native audio models.
  *
- * - Keeps a single warm WebSocket open across continuous multi-turn Hindi/English voice chats
- * - Streams 16kHz PCM16 mic chunks continuously via `realtimeInput.mediaChunks`
- * - Receives 24kHz PCM16 native voice audio chunks immediately for zero-buffer playback
- * - Supports server-side VAD, natural Barge-In (`interrupted: true`), live input/output
- *   transcriptions, and optional live screen JPEG frames
- * - Gracefully fails over across official Gemini Live audio models and notifies caller if
- *   the API key/tier requires fallback to the fast streaming REST pipeline
+ * Protocol upgrades aligned with official Gemini Live API docs:
+ * - Prioritizes `models/gemini-3.8-live` with instant failover across official live audio models
+ * - Uses modern `realtimeInput.audio`, `realtimeInput.video`, and `realtimeInput.audioStreamEnd`
+ *   (replacing deprecated `mediaChunks`)
+ * - Configures `realtimeInputConfig.automaticActivityDetection` (`START_SENSITIVITY_LOW`,
+ *   `END_SENSITIVITY_LOW`, `prefixPaddingMs = 240`, `silenceDurationMs = 1100`) so full Hindi/English
+ *   sentences are heard completely without premature cutoff or background chatter triggers
+ * - Enforces a 6s setup handshake watchdog so stalled models fail over automatically
  */
 class GeminiLiveWebSocketClient {
 
@@ -41,17 +42,97 @@ class GeminiLiveWebSocketClient {
         private const val TAG = "GeminiLiveWS"
         private const val WS_ENDPOINT_BASE =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        private const val SETUP_TIMEOUT_MS = 6_000L
 
-        private val LIVE_AUDIO_MODELS = listOf(
+        val LIVE_AUDIO_MODELS = listOf(
+            "models/gemini-3.8-live",
+            "models/gemini-3.1-flash-live-preview",
             "models/gemini-2.5-flash-native-audio-preview-12-2025",
             "models/gemini-2.5-flash-native-audio-preview-09-2025",
-            "models/gemini-live-2.5-flash-preview",
+            "models/gemini-2.5-flash-live-preview",
             "models/gemini-2.0-flash-live-001"
         )
 
         private val SUPPORTED_PREBUILT_VOICES = setOf(
             "Aoede", "Kore", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus"
         )
+
+        /** Builds the official BidiGenerateContent initial `setup` JSON payload. */
+        fun buildSetupMessage(
+            modelId: String,
+            systemInstruction: String,
+            voiceName: String
+        ): String {
+            val setup = JSONObject().apply {
+                put("model", modelId)
+                put(
+                    "generationConfig",
+                    JSONObject().apply {
+                        put("responseModalities", JSONArray().put("AUDIO"))
+                        put(
+                            "speechConfig",
+                            JSONObject().put(
+                                "voiceConfig",
+                                JSONObject().put(
+                                    "prebuiltVoiceConfig",
+                                    JSONObject().put("voiceName", voiceName)
+                                )
+                            )
+                        )
+                    }
+                )
+                // Configure server-side VAD for full-sentence Hindi/English listening & low background false-triggers
+                if (!modelId.contains("2.0")) {
+                    put(
+                        "realtimeInputConfig",
+                        JSONObject().apply {
+                            put(
+                                "automaticActivityDetection",
+                                JSONObject().apply {
+                                    put("disabled", false)
+                                    put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
+                                    put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                                    put("prefixPaddingMs", 240)
+                                    put("silenceDurationMs", 1100)
+                                }
+                            )
+                            put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
+                        }
+                    )
+                }
+                if (systemInstruction.isNotBlank()) {
+                    put(
+                        "systemInstruction",
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", systemInstruction))
+                        )
+                    )
+                }
+                put("inputAudioTranscription", JSONObject())
+                put("outputAudioTranscription", JSONObject())
+            }
+            return JSONObject().put("setup", setup).toString()
+        }
+
+        /** Builds the official `realtimeInput.audio` payload (replaces deprecated `mediaChunks`). */
+        fun buildRealtimeAudioPayload(base64Pcm16k: String): String =
+            JSONObject().put(
+                "realtimeInput",
+                JSONObject().put(
+                    "audio",
+                    JSONObject()
+                        .put("mimeType", "audio/pcm;rate=16000")
+                        .put("data", base64Pcm16k)
+                )
+            ).toString()
+
+        /** Builds the official `realtimeInput.audioStreamEnd` flush event. */
+        fun buildAudioStreamEndPayload(): String =
+            JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("audioStreamEnd", true)
+            ).toString()
     }
 
     interface Listener {
@@ -77,6 +158,7 @@ class GeminiLiveWebSocketClient {
     private var listener: Listener? = null
     private var scope: CoroutineScope? = null
     private var reconnectJob: Job? = null
+    private var setupWatchdogJob: Job? = null
 
     private val isSetupComplete = AtomicBoolean(false)
     private val isConnecting = AtomicBoolean(false)
@@ -123,7 +205,7 @@ class GeminiLiveWebSocketClient {
             return
         }
 
-        // Reuse existing warm persistent connection if credentials & voice match!
+        // Reuse existing warm persistent connection if credentials & voice match
         if (isReady() && lastApiKey == cleanKey && lastVoiceName == voiceName) {
             val activeModel = cachedWorkingModel ?: LIVE_AUDIO_MODELS.first()
             sessionListener.onSessionReady(activeModel)
@@ -146,6 +228,7 @@ class GeminiLiveWebSocketClient {
         if (!isConnecting.compareAndSet(false, true)) return
 
         reconnectJob?.cancel()
+        setupWatchdogJob?.cancel()
         runCatching { webSocket?.close(1000, "Switching connection") }
         webSocket = null
         isSetupComplete.set(false)
@@ -161,6 +244,19 @@ class GeminiLiveWebSocketClient {
             .build()
 
         Log.i(TAG, "Opening persistent Gemini Live WebSocket with $modelId (voice=$lastVoiceName)")
+
+        // Watchdog guarantees we never hang waiting for setupComplete on an unsupported/stalled model
+        setupWatchdogJob = scope?.launch(Dispatchers.IO) {
+            delay(SETUP_TIMEOUT_MS)
+            if (!isSetupComplete.get() && !manualClose.get()) {
+                Log.w(TAG, "Gemini Live setup handshake timed out on $modelId")
+                isConnecting.set(false)
+                runCatching { webSocket?.cancel() }
+                webSocket = null
+                handleConnectionDrop(false, "Setup handshake timed out on $modelId")
+            }
+        }
+
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 isConnecting.set(false)
@@ -185,6 +281,7 @@ class GeminiLiveWebSocketClient {
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                setupWatchdogJob?.cancel()
                 val wasSetup = isSetupComplete.getAndSet(false)
                 isConnecting.set(false)
                 VoiceLatencyTracker.markWsDisconnected("Closed ($code): $reason")
@@ -196,6 +293,7 @@ class GeminiLiveWebSocketClient {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                setupWatchdogJob?.cancel()
                 val wasSetup = isSetupComplete.getAndSet(false)
                 isConnecting.set(false)
                 val errDetail = buildString {
@@ -218,7 +316,7 @@ class GeminiLiveWebSocketClient {
                 DiagnosticCategory.GEMINI,
                 "Gemini Live WS Key Notice",
                 reason,
-                "Streaming REST mode par auto-switch ho raha hai."
+                "Fast Gemini 3.8 audio stream par auto-switch ho raha hai."
             )
             listener?.onFallbackRequired(reason)
             return
@@ -236,7 +334,7 @@ class GeminiLiveWebSocketClient {
                 DiagnosticCategory.GEMINI,
                 "Live WebSocket Fallback",
                 reason,
-                "Ultra-fast streaming Gemini 3.8 audio mode automatically active hai."
+                "Fast streaming Gemini 3.8 audio mode automatically active hai."
             )
             listener?.onFallbackRequired(reason)
             return
@@ -263,6 +361,7 @@ class GeminiLiveWebSocketClient {
 
         // 1. Setup acknowledged -> session is live!
         if (root.has("setupComplete")) {
+            setupWatchdogJob?.cancel()
             isSetupComplete.set(true)
             cachedWorkingModel = modelId
             reconnectAttempts.set(0)
@@ -273,7 +372,7 @@ class GeminiLiveWebSocketClient {
 
         val serverContent = root.optJSONObject("serverContent") ?: return
 
-        // 2. Natural Barge-In interruption detected by Gemini Live server!
+        // 2. Natural Barge-In interruption detected by Gemini Live server
         if (serverContent.optBoolean("interrupted", false)) {
             assistantTranscriptBuffer.setLength(0)
             listener?.onModelInterrupted()
@@ -336,24 +435,23 @@ class GeminiLiveWebSocketClient {
     }
 
     /**
-     * Streams a real-time 16kHz 16-bit mono PCM audio chunk to Gemini Live API immediately.
+     * Streams a real-time 16kHz 16-bit mono PCM audio chunk using the official `realtimeInput.audio` field.
      */
     fun sendAudioChunk(pcm16kBytes: ByteArray): Boolean {
         val ws = webSocket ?: return false
         if (!isSetupComplete.get() || pcm16kBytes.isEmpty()) return false
         val b64 = Base64.encodeToString(pcm16kBytes, Base64.NO_WRAP)
-        val payload = JSONObject().put(
-            "realtimeInput",
-            JSONObject().put(
-                "mediaChunks",
-                JSONArray().put(
-                    JSONObject()
-                        .put("mimeType", "audio/pcm;rate=16000")
-                        .put("data", b64)
-                )
-            )
-        )
-        return ws.send(payload.toString())
+        return ws.send(buildRealtimeAudioPayload(b64))
+    }
+
+    /**
+     * Signals end of user audio stream when the near-field mic gate closes or assistant begins speaking,
+     * flushing cached server audio cleanly without triggering on room silence.
+     */
+    fun sendAudioStreamEnd(): Boolean {
+        val ws = webSocket ?: return false
+        if (!isSetupComplete.get()) return false
+        return ws.send(buildAudioStreamEndPayload())
     }
 
     /**
@@ -366,19 +464,17 @@ class GeminiLiveWebSocketClient {
         val payload = JSONObject().put(
             "realtimeInput",
             JSONObject().put(
-                "mediaChunks",
-                JSONArray().put(
-                    JSONObject()
-                        .put("mimeType", "image/jpeg")
-                        .put("data", b64)
-                )
+                "video",
+                JSONObject()
+                    .put("mimeType", "image/jpeg")
+                    .put("data", b64)
             )
         )
         return ws.send(payload.toString())
     }
 
     /**
-     * Sends a lightweight text turn (e.g. tool result feedback or quick interruption prompt) over the warm WS.
+     * Sends a lightweight text turn over the warm WebSocket.
      */
     fun sendClientTextTurn(text: String): Boolean {
         val ws = webSocket ?: return false
@@ -403,48 +499,12 @@ class GeminiLiveWebSocketClient {
         manualClose.set(true)
         isSetupComplete.set(false)
         isConnecting.set(false)
+        setupWatchdogJob?.cancel()
+        setupWatchdogJob = null
         reconnectJob?.cancel()
         reconnectJob = null
         runCatching { webSocket?.close(1000, "Session ended") }
         webSocket = null
         VoiceLatencyTracker.markWsDisconnected()
-    }
-
-    private fun buildSetupMessage(
-        modelId: String,
-        systemInstruction: String,
-        voiceName: String
-    ): String {
-        val setup = JSONObject().apply {
-            put("model", modelId)
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("responseModalities", JSONArray().put("AUDIO"))
-                    put(
-                        "speechConfig",
-                        JSONObject().put(
-                            "voiceConfig",
-                            JSONObject().put(
-                                "prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", voiceName)
-                            )
-                        )
-                    )
-                }
-            )
-            if (systemInstruction.isNotBlank()) {
-                put(
-                    "systemInstruction",
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", systemInstruction))
-                    )
-                )
-            }
-            put("inputAudioTranscription", JSONObject())
-            put("outputAudioTranscription", JSONObject())
-        }
-        return JSONObject().put("setup", setup).toString()
     }
 }

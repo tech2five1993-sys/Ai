@@ -77,7 +77,7 @@ class VoiceManager(
 ) {
     companion object {
         private const val TAG = "VoiceManager"
-        private const val POST_SPEECH_COOLDOWN_MS = 380L
+        private const val POST_SPEECH_COOLDOWN_MS = 750L
         private const val SELF_ECHO_TEXT_WINDOW_MS = 5_000L
     }
 
@@ -87,7 +87,6 @@ class VoiceManager(
     private val geminiLiveWs = GeminiLiveWebSocketClient()
     private val pcmPlayer = LowLatencyPcmPlayer()
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    @Volatile private var communicationRoutingActive = false
     @Volatile private var realtimeWsSessionActive = false
     @Volatile private var lastSpeechFinishedAtMs = 0L
     @Volatile private var lastSpokenNormalized = ""
@@ -123,32 +122,11 @@ class VoiceManager(
     }
 
     /**
-     * Activates hardware echo-cancellation audio mode (MODE_IN_COMMUNICATION + loudspeaker)
-     * so Android's built-in AcousticEchoCanceler recognizes YASMIN's voice and never loops it back.
+     * Keeps Android strictly in MODE_NORMAL so voice always plays over the full-band media
+     * loudspeaker with steady volume instead of switching into muffled earpiece / phone-call mode.
      */
-    private fun enableCommunicationAudioRouting() {
+    private fun ensureClearMediaAudioRouting() {
         val am = audioManager ?: return
-        if (communicationRoutingActive) return
-        runCatching {
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val speaker = am.availableCommunicationDevices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                }
-                if (speaker != null) {
-                    am.setCommunicationDevice(speaker)
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = true
-            }
-            communicationRoutingActive = true
-        }
-    }
-
-    private fun restoreNormalAudioRouting() {
-        val am = audioManager ?: return
-        if (!communicationRoutingActive) return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 am.clearCommunicationDevice()
@@ -156,9 +134,36 @@ class VoiceManager(
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = false
             }
-            am.mode = AudioManager.MODE_NORMAL
-            communicationRoutingActive = false
+            if (am.mode != AudioManager.MODE_NORMAL) {
+                am.mode = AudioManager.MODE_NORMAL
+            }
         }
+    }
+
+    private fun restoreNormalAudioRouting() {
+        ensureClearMediaAudioRouting()
+    }
+
+    /**
+     * Returns true when headphones, wired headset, USB headset, or Bluetooth headset are connected.
+     * On headsets, speaker bleed into the mic is negligible so natural voice barge-in can stay active;
+     * on phone loudspeaker, half-duplex gating blocks 100% of self-echo.
+     */
+    fun isHeadsetConnected(): Boolean {
+        val am = audioManager ?: return false
+        return runCatching {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
+                when (dev.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                    AudioDeviceInfo.TYPE_USB_HEADSET -> true
+                    else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+            }
+        }.getOrDefault(false)
     }
 
     private fun muteAllMicrophonesImmediately() {
@@ -206,7 +211,7 @@ class VoiceManager(
                 runCatching {
                     tts?.setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -416,7 +421,7 @@ class VoiceManager(
         avatarManager.setState(AvatarState.IDLE, "Standing by")
 
         if (keepListening) {
-            // Mandatory 900ms acoustic decay guard so speaker tail & room echo finish completely before mic opens
+            // Mandatory 750ms acoustic decay guard so speaker tail & room echo finish completely before mic opens
             mainHandler.postDelayed({
                 if (_state.value.isLiveSessionActive &&
                     !_state.value.isListening &&
@@ -436,6 +441,33 @@ class VoiceManager(
         } else if (!_state.value.isLiveSessionActive) {
             restoreNormalAudioRouting()
         }
+    }
+
+    /**
+     * Smoothly resumes continuous live listening after a [[SILENT]] turn or transient error
+     * so the live mic never gets stuck dead.
+     */
+    fun resumeLiveListeningIfActive(delayMs: Long = 450L) {
+        if (realtimeWsSessionActive) return
+        val keepListening = _state.value.isLiveSessionActive && activeSettings.continuousVoiceMode
+        if (!keepListening) return
+        mainHandler.postDelayed({
+            if (_state.value.isLiveSessionActive &&
+                !realtimeWsSessionActive &&
+                !_state.value.isListening &&
+                !_state.value.isSpeaking &&
+                !streamingSpeechInProgress &&
+                queuedUtterances.get() <= 0
+            ) {
+                val audioCb = onLiveAudioCallback
+                val textCb = onFinalUtteranceCallback
+                if (audioCb != null) {
+                    startDirectLiveAudioListening(activeSettings, onBargeIn = onBargeInCallback, onAudioCaptured = audioCb)
+                } else if (textCb != null) {
+                    startListening(activeSettings, wakeWordOnly = false, liveSession = true, onResult = textCb)
+                }
+            }
+        }, delayMs)
     }
 
     /**
@@ -477,7 +509,7 @@ class VoiceManager(
             return
         }
 
-        enableCommunicationAudioRouting()
+        ensureClearMediaAudioRouting()
         stopSpeaking(preserveLiveSession = true)
         runCatching { speechRecognizer?.cancel() }
 
@@ -495,10 +527,15 @@ class VoiceManager(
                 }
             },
             onStarted = {
+                val headset = isHeadsetConnected()
                 _state.value = _state.value.copy(
                     isSpeaking = true,
-                    isListening = true,
-                    statusText = "Speaking (Live WS — interrupt anytime)..."
+                    isListening = headset,
+                    statusText = if (headset) {
+                        "Speaking (Headset — interrupt anytime)..."
+                    } else {
+                        "Speaking (Tap mic/avatar to interrupt)..."
+                    }
                 )
                 avatarManager.setState(AvatarState.SPEAKING, "Speaking")
             },
@@ -508,7 +545,7 @@ class VoiceManager(
                         isSpeaking = false,
                         isListening = true,
                         audioLevel = 0f,
-                        statusText = "Listening (Live WebSocket)..."
+                        statusText = "Listening Live (Gemini 3.8)..."
                     )
                     avatarManager.resetMouthToNeutral()
                     avatarManager.setState(AvatarState.LISTENING, "Listening...")
@@ -521,8 +558,8 @@ class VoiceManager(
             isLiveSessionActive = true,
             isDirectAudioMode = true,
             lastError = null,
-            activeVoiceEngine = "Gemini Live WebSocket",
-            statusText = "Connecting Gemini Live..."
+            activeVoiceEngine = "Gemini 3.8 Live",
+            statusText = "Connecting Gemini 3.8 Live..."
         )
         avatarManager.setState(AvatarState.THINKING, "Connecting...")
 
@@ -543,7 +580,7 @@ class VoiceManager(
                         _state.value = _state.value.copy(
                             isLiveSessionActive = true,
                             isListening = true,
-                            activeVoiceEngine = "Gemini Live WS ($shortModel)",
+                            activeVoiceEngine = "Gemini Live ($shortModel)",
                             statusText = "Listening Live (Hindi & English)..."
                         )
                         avatarManager.setState(AvatarState.LISTENING, "Listening...")
@@ -553,33 +590,36 @@ class VoiceManager(
                         liveAudioRecorder.startRealtimePcmStream(
                             scope = scope,
                             noiseCancellationEnabled = settings.noiseCancellationEnabled,
-                            isAssistantSpeakingProvider = { pcmPlayer.isPlaying() },
+                            isAssistantSpeakingProvider = { pcmPlayer.isPlayingOrEchoCoolingDown(700L) },
+                            allowVoiceBargeInProvider = { isHeadsetConnected() },
                             onReady = {
                                 _state.value = _state.value.copy(
                                     isListening = true,
                                     isLiveSessionActive = true,
-                                    statusText = "Listening Live (Instant Stream)..."
+                                    statusText = "Listening Live (Gemini 3.8)..."
                                 )
                             },
                             onAmplitude = { amp ->
-                                if (!pcmPlayer.isPlaying()) {
+                                if (!pcmPlayer.isPlayingOrEchoCoolingDown(700L)) {
                                     _state.value = _state.value.copy(audioLevel = amp)
                                 }
                             },
                             onUserSpeechStarted = {
                                 _state.value = _state.value.copy(
-                                    statusText = "Sun rahi hoon..."
+                                    statusText = "Sun rahi hoon... boliye"
                                 )
                             },
                             onUserSpeechEnded = {
-                                VoiceLatencyTracker.markTurnStarted("Gemini Live WebSocket", 40L)
+                                // Official Gemini Live API stream flush so server responds cleanly right after full sentence
+                                geminiLiveWs.sendAudioStreamEnd()
+                                VoiceLatencyTracker.markTurnStarted("Gemini 3.8 Live", 40L)
                                 if (!pcmPlayer.isPlaying()) {
                                     _state.value = _state.value.copy(statusText = "Replying live...")
                                     avatarManager.setState(AvatarState.THINKING, "Replying...")
                                 }
                             },
                             onBargeInDetected = {
-                                // Natural full-duplex Barge-In: flush speaker immediately!
+                                // Clean headset Barge-In: flush speaker immediately!
                                 pcmPlayer.flushImmediately(scope)
                                 liveAssistantPartial = ""
                                 _state.value = _state.value.copy(
@@ -717,7 +757,7 @@ class VoiceManager(
             return
         }
 
-        enableCommunicationAudioRouting()
+        ensureClearMediaAudioRouting()
         stopSpeaking(preserveLiveSession = true)
         runCatching { speechRecognizer?.cancel() }
 
@@ -984,9 +1024,9 @@ class VoiceManager(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.language.speechLocale)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                // Ultra-Fast Mic Cutoff (Turant Sune, Turant Jawab De)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+                // Full-sentence mic cutoff so natural pauses in Hindi/English are never clipped
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
             }
             runCatching { speechRecognizer?.startListening(intent) }
                 .onFailure { e ->

@@ -58,6 +58,7 @@ class GeminiManager(
 
         private val REST_CANDIDATE_MODELS = listOf(
             MODEL_LIVE_3_8,
+            "gemini-2.5-flash",
             MODEL_FAST_LITE,
             MODEL_PRIMARY
         )
@@ -249,9 +250,9 @@ class GeminiManager(
         val startedAt = System.currentTimeMillis()
         val customKey = securityManager.geminiApiKey.value.trim()
         val audioDirective = """
-            Listen carefully to the user's spoken voice audio${if (attachedScreenBitmap != null) " and look closely at the user's live shared Android screen image" else ""}.
-            CRITICAL SILENCE RULE: If the audio contains ONLY silence, background fan/room noise, echo, clicks, or unintelligible static with no clear human speech directed at you, reply with ONLY this exact token and nothing else: [[SILENT]]
-            Otherwise, reply immediately, warmly, and naturally in 1 to 2 short spoken sentences.
+            Listen carefully to the PRIMARY close-microphone speaker's voice audio${if (attachedScreenBitmap != null) " and look closely at the user's live shared Android screen image" else ""}.
+            CRITICAL NOISE & BACKGROUND FILTER: If the audio contains ONLY silence, fan/room noise, TV/media sound, distant background people talking to someone else, speaker echo, clicks, or faint unintelligible chatter NOT clearly directed at YASMIN, reply with ONLY this exact token and nothing else: [[SILENT]]
+            Otherwise, listen to the complete sentence and reply immediately, warmly, and naturally in 1 to 2 clear spoken sentences.
             If the user asks you to remember a task or routine for later (e.g. 'yaad rakhna... baad mein kar dena'), append ONE tag at the end:
             [[REMEMBER_TASK:Short Task Title|Exact task instructions to execute later]]
             If the user asks to control the phone, check live device info, or open any app right now, append ONE tag at the end:

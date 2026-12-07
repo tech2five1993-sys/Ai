@@ -437,6 +437,7 @@ class YasminViewModel(
                         isGenerating = false,
                         streamingReply = ""
                     )
+                    container.voiceManager.resumeLiveListeningIfActive()
                     return@launch
                 }
 
@@ -510,6 +511,7 @@ class YasminViewModel(
                     streamingReply = "",
                     errorBanner = "Gemini 3.8 Live timed out. Check Settings -> Logs."
                 )
+                container.voiceManager.resumeLiveListeningIfActive(900L)
             } catch (e: CancellationException) {
                 container.voiceManager.stopSpeaking(preserveLiveSession = false)
                 _chatState.value = _chatState.value.copy(isGenerating = false, streamingReply = "")
@@ -522,6 +524,7 @@ class YasminViewModel(
                     streamingReply = "",
                     errorBanner = msg
                 )
+                container.voiceManager.resumeLiveListeningIfActive(1200L)
             }
         }
     }
