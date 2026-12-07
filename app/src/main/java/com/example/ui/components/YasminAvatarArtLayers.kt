@@ -46,6 +46,28 @@ data class AvatarPalette(
 
 object YasminAvatarPalettes {
     fun forStyle(style: HomeCharacterStyle): AvatarPalette = when (style) {
+        HomeCharacterStyle.STUDIO_SAREE_GIRL -> AvatarPalette(
+            skinLight = Color(0xFFFFE5D2),
+            skinMid = Color(0xFFF0C3A4),
+            skinShadow = Color(0xFFCC9474),
+            blush = Color(0xFFF47B96),
+            hairBase = Color(0xFF1A121C),
+            hairHighlight = Color(0xFF45314B),
+            hairTipAccent = Color(0xFF281B2C),
+            irisOuter = Color(0xFF382018),
+            irisInner = Color(0xFF8B583A),
+            lipBase = Color(0xFFD45674),
+            lipHighlight = Color(0xFFFFA5BB),
+            outfitPrimary = Color(0xFF5B1B8C),
+            outfitSecondary = Color(0xFF350E56),
+            outfitTrim = Color(0xFFE2E8F0),
+            auraGlow = Color(0xFFA855F7),
+            hasBindi = true,
+            hasDupatta = true,
+            hasJhumkas = true,
+            hasNecklace = true
+        )
+
         HomeCharacterStyle.CASUAL_GIRL -> AvatarPalette(
             skinLight = Color(0xFFFFE5D4),
             skinMid = Color(0xFFF5C9AE),

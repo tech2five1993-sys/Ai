@@ -407,20 +407,14 @@ fun ListeningAndLookFeelPanel(viewModel: YasminViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ControlsAndRoomsPanel(viewModel: YasminViewModel) {
+fun PhoneControlSubPanel(viewModel: YasminViewModel) {
     val perms by viewModel.permissionStatus.collectAsStateWithLifecycle()
-    val roomState by viewModel.broadcastRoomState.collectAsStateWithLifecycle()
 
-    var roomCodeInput by remember(roomState.roomCode) { mutableStateOf(roomState.roomCode) }
-    var serverUrlInput by remember(roomState.serverUrl) { mutableStateOf(roomState.serverUrl) }
-    var tokenInput by remember { mutableStateOf("") }
-
-    // 1. Phone Control & Android Automation Dashboard
     YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
         Text("Phone Control & Permissions Dashboard", style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "All sensitive device actions require explicit user confirmation. Banking and password screens are never accessed.",
+            text = "Hands-free control for calls, torch, volume, apps & notifications. Banking and password screens are never accessed.",
             style = MaterialTheme.typography.bodySmall,
             color = MistLavender
         )
@@ -460,8 +454,12 @@ fun ControlsAndRoomsPanel(viewModel: YasminViewModel) {
             }
         }
     }
+}
 
-    // 2. Yasmin Voice Keyboard (Input Method Service)
+@Composable
+fun VoiceKeyboardSubPanel(viewModel: YasminViewModel) {
+    val perms by viewModel.permissionStatus.collectAsStateWithLifecycle()
+
     YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Keyboard, contentDescription = null, tint = TelemetryCyan)
@@ -491,8 +489,16 @@ fun ControlsAndRoomsPanel(viewModel: YasminViewModel) {
             ) { Text("Switch Keyboard") }
         }
     }
+}
 
-    // 3. Broadcast & Voice Rooms (Real WebSocket RTC Client)
+@Composable
+fun BroadcastRoomsSubPanel(viewModel: YasminViewModel) {
+    val roomState by viewModel.broadcastRoomState.collectAsStateWithLifecycle()
+
+    var roomCodeInput by remember(roomState.roomCode) { mutableStateOf(roomState.roomCode) }
+    var serverUrlInput by remember(roomState.serverUrl) { mutableStateOf(roomState.serverUrl) }
+    var tokenInput by remember { mutableStateOf("") }
+
     YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -590,6 +596,15 @@ fun ControlsAndRoomsPanel(viewModel: YasminViewModel) {
             }
         }
     }
+}
+
+@Composable
+fun ControlsAndRoomsPanel(viewModel: YasminViewModel) {
+    PhoneControlSubPanel(viewModel)
+    Spacer(modifier = Modifier.height(12.dp))
+    VoiceKeyboardSubPanel(viewModel)
+    Spacer(modifier = Modifier.height(12.dp))
+    BroadcastRoomsSubPanel(viewModel)
 }
 
 @Composable

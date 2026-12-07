@@ -23,28 +23,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,40 +59,34 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.AvatarState
 import com.example.core.HomeVisualMode
 import com.example.core.YasminDestination
 import com.example.ui.components.AnimatedOrbStyleCanvas
 import com.example.ui.components.YasminLiveAvatarCanvas
-import com.example.ui.components.neumorphicSurface
 import com.example.ui.theme.AmethystSurface
-import com.example.ui.theme.AmethystSurfaceHigh
 import com.example.ui.theme.DeepRoyalContainer
-import com.example.ui.theme.DimIndigoOutline
 import com.example.ui.theme.ElectricViolet
-import com.example.ui.theme.GlowingBorderColor
+import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.MidnightVelvet
 import com.example.ui.theme.MistLavender
-import com.example.ui.theme.NeumorphicCanvasBottom
-import com.example.ui.theme.NeumorphicCanvasTop
-import com.example.ui.theme.NeumorphicIconBgBlue
+import com.example.ui.theme.NeonRoseError
 import com.example.ui.theme.NeumorphicOnAccentWhite
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PlasmaOrchid
 import com.example.ui.theme.StarlightWhite
 import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.YasminViewModel
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun HomeScreen(
@@ -102,9 +97,11 @@ fun HomeScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val voiceLatency by viewModel.voiceLatency.collectAsStateWithLifecycle()
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
 
     var quickPrompt by rememberSaveable { mutableStateOf("") }
+    var showQuickKeyboardDialog by remember { mutableStateOf(false) }
     var showCreateImageDialog by remember { mutableStateOf(false) }
     var showWriteDialog by remember { mutableStateOf(false) }
     var didAutoListen by rememberSaveable { mutableStateOf(false) }
@@ -156,237 +153,470 @@ fun HomeScreen(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "home_mic_pulse")
+    val pulseTransition = rememberInfiniteTransition(label = "home_studio_pulse")
     val ringScale by pulseTransition.animateFloat(
         initialValue = 0.96f,
-        targetValue = if (voiceState.isListening || voiceState.isSpeaking) 1.12f else 1.03f,
+        targetValue = if (voiceState.isListening || voiceState.isSpeaking) 1.11f else 1.04f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (settings.reduceMotion) 3200 else 1100),
+            animation = tween(if (settings.reduceMotion) 3200 else 1050),
             repeatMode = RepeatMode.Reverse
         ),
         label = "ring_scale"
     )
+    val wavePhase by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (settings.reduceMotion) 3600 else 1400),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave_phase"
+    )
 
-    Column(
+    val neonCyan = Color(0xFF38BDF8)
+    val neonBlue = Color(0xFF4F8BFF)
+    val neonMagenta = Color(0xFFD946EF)
+    val neonPurple = Color(0xFF9333EA)
+
+    val activeAccent = when {
+        voiceState.isListening -> TelemetryCyan
+        voiceState.isSpeaking -> neonMagenta
+        chatState.isGenerating -> PlasmaOrchid
+        else -> neonBlue
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(NeumorphicCanvasTop, ObsidianVoid, NeumorphicCanvasBottom)
-                )
-            )
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(Color(0xFF0A0718))
     ) {
-        // Top Header matching LIA Home
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(
-                onClick = { onNavigate(YasminDestination.FORGE) },
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(AmethystSurface.copy(alpha = 0.8f))
-                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.45f), CircleShape)
-                    .testTag("home_open_forge")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ViewInAr,
-                    contentDescription = "Open 3D Forge",
-                    tint = PlasmaOrchid
+        // 1. FULL-BLEED LIVE STAGE (Photorealistic Live Talking Companion / AI Orb / Combined)
+        when (settings.homeVisualMode) {
+            HomeVisualMode.CHARACTER -> {
+                YasminLiveAvatarCanvas(
+                    snapshot = avatarSnapshot,
+                    settings = settings,
+                    onAvatarTapped = { triggerLiveMic() },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "${settings.assistantName.uppercase()} AI",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = StarlightWhite,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${settings.personality.label} · ${settings.selectedVoice.displayName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PlasmaOrchid
-                )
+            HomeVisualMode.ORB -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(DeepRoyalContainer, MidnightVelvet, ObsidianVoid)
+                            )
+                        )
+                        .clickable { triggerLiveMic() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedOrbStyleCanvas(
+                        style = settings.orbStyle,
+                        state = avatarSnapshot.state,
+                        audioLevel = voiceState.audioLevel,
+                        reduceMotion = settings.reduceMotion,
+                        size = 240.dp,
+                        modifier = Modifier.padding(bottom = 140.dp)
+                    )
+                }
             }
 
-            IconButton(
-                onClick = { onNavigate(YasminDestination.SETTINGS) },
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(AmethystSurface.copy(alpha = 0.8f))
-                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.45f), CircleShape)
-                    .testTag("home_open_settings")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Settings",
-                    tint = MistLavender
+            HomeVisualMode.COMBINED -> {
+                YasminLiveAvatarCanvas(
+                    snapshot = avatarSnapshot,
+                    settings = settings,
+                    onAvatarTapped = { triggerLiveMic() },
+                    modifier = Modifier.fillMaxSize()
                 )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 74.dp, end = 16.dp)
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x990D0A22))
+                        .border(
+                            1.3.dp,
+                            Brush.sweepGradient(listOf(neonCyan, neonMagenta, neonBlue, neonCyan)),
+                            CircleShape
+                        )
+                        .clickable { triggerLiveMic() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedOrbStyleCanvas(
+                        style = settings.orbStyle,
+                        state = avatarSnapshot.state,
+                        audioLevel = voiceState.audioLevel,
+                        reduceMotion = settings.reduceMotion,
+                        size = 60.dp
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-
-        // Live Virtual Companion + AI Orb Hero Stage (Character / Orb / Combined)
+        // Top soft vignette so the floating brand & gear bar is always crystal clear
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(340.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .border(1.2.dp, GlowingBorderColor.copy(alpha = 0.6f), RoundedCornerShape(28.dp))
-                .background(MidnightVelvet),
-            contentAlignment = Alignment.BottomCenter
+                .height(110.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xCC090616), Color(0x55090616), Color.Transparent)
+                    )
+                )
+        )
+
+        // Bottom smooth dark scrim so the frosted greeting pill, 3 neon buttons & bottom nav glow cleanly
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(320.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0x880B071C),
+                            Color(0xE80A0618),
+                            Color(0xFA080514)
+                        )
+                    )
+                )
+        )
+
+        // 2. FLOATING TOP HEADER: Neon Y Badge + YASMIN / AI Assistant + Compact Switcher + Settings Gear
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            when (settings.homeVisualMode) {
-                HomeVisualMode.CHARACTER -> {
-                    YasminLiveAvatarCanvas(
-                        snapshot = avatarSnapshot,
-                        settings = settings,
-                        onAvatarTapped = { triggerLiveMic() },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                HomeVisualMode.ORB -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(DeepRoyalContainer, MidnightVelvet, ObsidianVoid)
-                                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onNavigate(YasminDestination.FORGE) }
+                    .padding(end = 6.dp)
+                    .testTag("home_open_forge")
+            ) {
+                // Glowing neon circular 'Y' brand badge matching reference UI
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF22144A), Color(0xFF0E0924))
                             )
-                            .clickable { triggerLiveMic() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnimatedOrbStyleCanvas(
-                            style = settings.orbStyle,
-                            state = avatarSnapshot.state,
-                            audioLevel = voiceState.audioLevel,
-                            reduceMotion = settings.reduceMotion,
-                            size = 192.dp,
-                            modifier = Modifier.padding(bottom = 68.dp)
                         )
-                    }
-                }
-
-                HomeVisualMode.COMBINED -> {
-                    YasminLiveAvatarCanvas(
-                        snapshot = avatarSnapshot,
-                        settings = settings,
-                        onAvatarTapped = { triggerLiveMic() },
-                        modifier = Modifier.fillMaxSize()
+                        .border(
+                            width = 2.2.dp,
+                            brush = Brush.linearGradient(listOf(neonCyan, neonMagenta, neonBlue)),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = settings.assistantName.take(1).uppercase().ifBlank { "Y" },
+                        color = Color(0xFFF0ABFC),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 10.dp, end = 10.dp)
-                            .size(66.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianVoid.copy(alpha = 0.55f))
-                            .border(1.dp, GlowingBorderColor.copy(alpha = 0.65f), CircleShape)
-                            .clickable { triggerLiveMic() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnimatedOrbStyleCanvas(
-                            style = settings.orbStyle,
-                            state = avatarSnapshot.state,
-                            audioLevel = voiceState.audioLevel,
-                            reduceMotion = settings.reduceMotion,
-                            size = 56.dp
-                        )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = settings.assistantName.uppercase(),
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    val latencyHint = when {
+                        voiceLatency.wsConnected && voiceLatency.lastFirstAudioMs > 0L ->
+                            "AI Assistant · ${voiceLatency.lastFirstAudioMs}ms"
+                        voiceLatency.wsConnected -> "AI Assistant · Live WS"
+                        else -> "AI Assistant"
                     }
+                    Text(
+                        text = latencyHint,
+                        color = if (voiceLatency.wsConnected) EmeraldOnline else Color(0xFFD8D4F2),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
 
-            // Compact Visual Mode Quick Switcher (Character / Orb / Both)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Compact Girl / Orb / Both switcher
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x99110B28))
+                        .border(1.dp, Color(0x66A855F7), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 3.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        HomeVisualMode.CHARACTER to "Girl",
+                        HomeVisualMode.ORB to "Orb",
+                        HomeVisualMode.COMBINED to "Both"
+                    ).forEach { (mode, shortLabel) ->
+                        val selected = settings.homeVisualMode == mode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (selected) Brush.horizontalGradient(listOf(neonBlue, neonPurple))
+                                    else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                )
+                                .clickable {
+                                    viewModel.updateSettings { it.copy(homeVisualMode = mode) }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("home_mode_${mode.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) Color.White else Color(0xFFD1CBE8),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                // Glowing circular Settings gear button matching reference UI
+                IconButton(
+                    onClick = { onNavigate(YasminDestination.SETTINGS) },
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA120C2A))
+                        .border(
+                            width = 1.6.dp,
+                            brush = Brush.linearGradient(listOf(neonPurple, neonBlue)),
+                            shape = CircleShape
+                        )
+                        .testTag("home_open_settings")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        // 3. FLOATING BOTTOM GLASS GREETING PILL + 3 GLOWING CIRCULAR CONTROLS
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 16.dp, bottom = 92.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            val activeError = voiceState.lastError ?: chatState.errorBanner
+            val primaryTitle = when {
+                activeError != null -> "Check Voice / Connection"
+                voiceState.isListening -> "Listening..."
+                chatState.isGenerating -> "Thinking..."
+                voiceState.isSpeaking -> "${settings.assistantName} is speaking"
+                else -> "Hello ${settings.userName}!"
+            }
+            val secondarySubtitle = when {
+                activeError != null -> activeError
+                voiceState.partialTranscript.isNotBlank() -> "\"${voiceState.partialTranscript}\""
+                chatState.streamingReply.isNotBlank() -> chatState.streamingReply
+                voiceState.isSpeaking && chatState.lastVoiceReply.isNotBlank() -> chatState.lastVoiceReply
+                voiceState.isListening -> voiceState.statusText
+                else -> "How can I help you today?"
+            }
+
+            // Translucent Frosted Glass Pill with Glowing Cyan-Blue Soundwave
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 10.dp, start = 10.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(ObsidianVoid.copy(alpha = 0.68f))
-                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 4.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xBF0E1A42),
+                                Color(0xB818133D),
+                                Color(0xBF12183E)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.4.dp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                neonCyan.copy(alpha = 0.92f),
+                                neonBlue.copy(alpha = 0.78f),
+                                neonPurple.copy(alpha = 0.85f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(28.dp)
+                    )
+                    .clickable { showQuickKeyboardDialog = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("home_greeting_glass_card"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(
-                    HomeVisualMode.CHARACTER to "Girl",
-                    HomeVisualMode.ORB to "Orb",
-                    HomeVisualMode.COMBINED to "Both"
-                ).forEach { (mode, shortLabel) ->
-                    val selected = settings.homeVisualMode == mode
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) ElectricViolet else Color.Transparent)
-                            .clickable {
-                                viewModel.updateSettings { it.copy(homeVisualMode = mode) }
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                            .testTag("home_mode_${mode.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = shortLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) NeumorphicOnAccentWhite else MistLavender,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                // Live 7-bar glowing cyan-blue soundwave icon matching reference screenshot
+                Row(
+                    modifier = Modifier
+                        .width(50.dp)
+                        .height(34.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val baseProfile = listOf(0.28f, 0.56f, 0.78f, 1.0f, 0.72f, 0.48f, 0.28f)
+                    val isLiveActive = voiceState.isListening || voiceState.isSpeaking || chatState.isGenerating
+                    val voiceBoost = if (isLiveActive) {
+                        voiceState.audioLevel.coerceIn(0.22f, 1f)
+                    } else 0.16f
+
+                    baseProfile.forEachIndexed { idx, base ->
+                        val animWave = if (!settings.reduceMotion) {
+                            (sin(wavePhase + idx * 0.85f) * 0.5f + 0.5f)
+                        } else 0.5f
+                        val barFraction = if (isLiveActive) {
+                            (base * 0.55f + animWave * voiceBoost * 0.75f).coerceIn(0.18f, 1f)
+                        } else {
+                            (base * (0.76f + animWave * 0.24f)).coerceIn(0.22f, 1f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(3.6.dp)
+                                .height((32f * barFraction).dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(neonCyan, activeAccent, Color(0xFF818CF8))
+                                    )
+                                )
                         )
                     }
                 }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = primaryTitle,
+                        color = if (activeError != null) NeonRoseError else Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = secondarySubtitle,
+                        color = Color(0xFFE2E8F0).copy(alpha = 0.90f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
-            // Bottom gradient scrim so Mic Ring & live captions stay ultra-legible
-            Box(
+            Spacer(Modifier.height(14.dp))
+
+            // Bottom 3 Glowing Circular Buttons: [Keyboard]  [LARGE GLOWING MIC]  [Gallery]
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(124.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, ObsidianVoid.copy(alpha = 0.92f))
-                        )
-                    )
-            )
-
-            // Floating Live Mic Ring + Status + Waveform Equalizer
-            Column(
-                modifier = Modifier.padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val activeColor = when {
-                    voiceState.isListening -> TelemetryCyan
-                    voiceState.isSpeaking -> Color(0xFFD946EF)
-                    chatState.isGenerating -> PlasmaOrchid
-                    else -> ElectricViolet
+                // Left: Keyboard / Quick Chat Button
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xC0120B2B))
+                        .border(
+                            width = 1.8.dp,
+                            brush = Brush.linearGradient(listOf(Color(0xFFC084FC), neonPurple, neonBlue)),
+                            shape = CircleShape
+                        )
+                        .clickable { showQuickKeyboardDialog = true }
+                        .testTag("home_keyboard_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Keyboard,
+                        contentDescription = "Type or Chat with YASMIN",
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
+                    )
                 }
 
-                Box(contentAlignment = Alignment.Center) {
+                // Center: Large Luminous Neon Ring Mic Button
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(90.dp)
+                ) {
+                    // Outer breathing neon glow halo
                     Box(
                         modifier = Modifier
-                            .size(86.dp)
+                            .size(88.dp)
                             .scale(if (settings.reduceMotion) 1f else ringScale)
-                            .clip(CircleShape)
-                            .background(activeColor.copy(alpha = 0.18f))
-                            .border(1.5.dp, activeColor.copy(alpha = 0.65f), CircleShape)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(66.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(activeColor, ElectricViolet)
+                                    colors = listOf(
+                                        activeAccent.copy(alpha = 0.55f),
+                                        neonMagenta.copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    )
                                 )
                             )
-                            .border(2.dp, NeumorphicOnAccentWhite.copy(alpha = 0.7f), CircleShape)
+                    )
+                    // Main circular button with bright cyan-to-magenta neon ring
+                    Box(
+                        modifier = Modifier
+                            .size(74.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        if (voiceState.isListening || voiceState.isSpeaking) activeAccent else Color(0xFF4F46E5),
+                                        Color(0xFF2E1065),
+                                        Color(0xFF150A30)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 3.2.dp,
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        neonCyan,
+                                        Color(0xFFFFFFFF),
+                                        neonMagenta,
+                                        neonPurple,
+                                        neonBlue,
+                                        neonCyan
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
                             .clickable { triggerLiveMic() }
                             .testTag("home_live_mic_button"),
                         contentAlignment = Alignment.Center
@@ -397,190 +627,135 @@ fun HomeScreen(
                             } else {
                                 Icons.Filled.Mic
                             },
-                            contentDescription = "Live Talk with YASMIN",
-                            tint = NeumorphicOnAccentWhite,
-                            modifier = Modifier.size(30.dp)
+                            contentDescription = "Live Voice Talk with YASMIN",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
                         )
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
-
-                val statusLabel = when {
-                    voiceState.isListening -> "Listening..."
-                    chatState.isGenerating -> "Thinking..."
-                    voiceState.isSpeaking -> "Speaking..."
-                    else -> "Tap to talk live with ${settings.assistantName}"
-                }
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = StarlightWhite,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                // Live animated equalizer dots
-                Row(
-                    modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Right: Gallery / Create Image Studio Button
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xC0120B2B))
+                        .border(
+                            width = 1.8.dp,
+                            brush = Brush.linearGradient(listOf(Color(0xFFC084FC), neonPurple, neonBlue)),
+                            shape = CircleShape
+                        )
+                        .clickable { showCreateImageDialog = true }
+                        .testTag("home_gallery_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    val level = if (voiceState.isListening || voiceState.isSpeaking) {
-                        voiceState.audioLevel.coerceAtLeast(0.25f)
-                    } else 0.12f
-                    val heights = listOf(0.5f, 0.9f, 1.0f, 0.75f, 0.45f)
-                    heights.forEach { factor ->
-                        Box(
-                            modifier = Modifier
-                                .width(5.dp)
-                                .height((6 + level * 14 * factor).dp)
-                                .clip(CircleShape)
-                                .background(activeColor)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Live caption preview if YASMIN is hearing or speaking right on Home
-        val liveCaption = when {
-            voiceState.partialTranscript.isNotBlank() -> "\"${voiceState.partialTranscript}\""
-            chatState.streamingReply.isNotBlank() -> chatState.streamingReply
-            voiceState.isSpeaking && chatState.lastVoiceReply.isNotBlank() -> chatState.lastVoiceReply
-            else -> null
-        }
-        if (liveCaption != null) {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, GlowingBorderColor.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
-                shape = RoundedCornerShape(16.dp),
-                color = AmethystSurface.copy(alpha = 0.9f)
-            ) {
-                Text(
-                    text = liveCaption,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = StarlightWhite,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Glowing "Ask me anything..." pill bar matching LIA screenshot
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(AmethystSurface)
-                .border(1.2.dp, GlowingBorderColor, RoundedCornerShape(999.dp))
-                .padding(start = 16.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Filled.AutoAwesome,
-                contentDescription = null,
-                tint = PlasmaOrchid,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (quickPrompt.isEmpty()) {
-                    Text(
-                        text = "Ask me anything, ${settings.userName}...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistLavender.copy(alpha = 0.8f)
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = "Gallery & Create Image",
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
                     )
                 }
-                BasicTextField(
-                    value = quickPrompt,
-                    onValueChange = { quickPrompt = it },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = StarlightWhite),
-                    cursorBrush = SolidColor(ElectricViolet),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (quickPrompt.isNotBlank()) {
-                                val text = quickPrompt.trim()
-                                quickPrompt = ""
-                                viewModel.sendPrompt(text)
-                                onNavigate(YasminDestination.CHAT)
-                            }
-                        }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_ask_anything_input")
-                )
             }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(ElectricViolet)
-                    .clickable {
-                        if (quickPrompt.isNotBlank()) {
-                            val text = quickPrompt.trim()
-                            quickPrompt = ""
-                            viewModel.sendPrompt(text)
-                            onNavigate(YasminDestination.CHAT)
-                        } else {
-                            onNavigate(YasminDestination.CHAT)
+        }
+    }
+
+    // Quick Ask / Keyboard Input Dialog (includes instant shortcuts to Full Chat & Write Studio)
+    if (showQuickKeyboardDialog) {
+        AlertDialog(
+            onDismissRequest = { showQuickKeyboardDialog = false },
+            containerColor = AmethystSurface,
+            title = {
+                Text(
+                    text = "Ask ${settings.assistantName}",
+                    color = StarlightWhite,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = quickPrompt,
+                        onValueChange = { quickPrompt = it },
+                        placeholder = {
+                            Text("Ask anything, ${settings.userName}...", color = MistLavender)
+                        },
+                        singleLine = false,
+                        maxLines = 4,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                if (quickPrompt.isNotBlank()) {
+                                    val promptText = quickPrompt.trim()
+                                    quickPrompt = ""
+                                    showQuickKeyboardDialog = false
+                                    viewModel.sendPrompt(promptText)
+                                    onNavigate(YasminDestination.CHAT)
+                                }
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_ask_anything_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showQuickKeyboardDialog = false
+                                onNavigate(YasminDestination.CHAT)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Chat", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showQuickKeyboardDialog = false
+                                showWriteDialog = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Write Studio", maxLines = 1)
                         }
                     }
-                    .testTag("home_send_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send prompt",
-                    tint = NeumorphicOnAccentWhite,
-                    modifier = Modifier.size(20.dp)
-                )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (quickPrompt.isNotBlank()) {
+                            val promptText = quickPrompt.trim()
+                            quickPrompt = ""
+                            showQuickKeyboardDialog = false
+                            viewModel.sendPrompt(promptText)
+                            onNavigate(YasminDestination.CHAT)
+                        } else {
+                            showQuickKeyboardDialog = false
+                            onNavigate(YasminDestination.CHAT)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet),
+                    modifier = Modifier.testTag("home_send_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Send", color = NeumorphicOnAccentWhite)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickKeyboardDialog = false }) {
+                    Text("Cancel", color = MistLavender)
+                }
             }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // 3 Feature Action Cards: Chat, Create Image, Write
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            HomeFeatureCard(
-                title = "Chat",
-                subtitle = "Ask, think, create",
-                icon = Icons.AutoMirrored.Filled.Chat,
-                accentColor = ElectricViolet,
-                modifier = Modifier.weight(1f).testTag("home_card_chat"),
-                onClick = { onNavigate(YasminDestination.CHAT) }
-            )
-            HomeFeatureCard(
-                title = "Create Image",
-                subtitle = "Photos into sketches",
-                icon = Icons.Filled.Image,
-                accentColor = TelemetryCyan,
-                modifier = Modifier.weight(1f).testTag("home_card_create_image"),
-                onClick = { showCreateImageDialog = true }
-            )
-            HomeFeatureCard(
-                title = "Write",
-                subtitle = "Notes, code, content",
-                icon = Icons.Filled.Edit,
-                accentColor = PlasmaOrchid,
-                modifier = Modifier.weight(1f).testTag("home_card_write"),
-                onClick = { showWriteDialog = true }
-            )
-        }
-
-        Spacer(Modifier.height(92.dp))
+        )
     }
 
     if (showCreateImageDialog) {
@@ -603,63 +778,5 @@ fun HomeScreen(
                 onNavigate(YasminDestination.CHAT)
             }
         )
-    }
-}
-
-@Composable
-private fun HomeFeatureCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .height(114.dp)
-            .neumorphicSurface(cornerRadius = 20.dp, elevation = 7.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, GlowingBorderColor, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
-        color = AmethystSurface,
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NeumorphicIconBgBlue)
-                    .border(0.8.dp, DimIndigoOutline.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = accentColor,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = StarlightWhite,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MistLavender,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }

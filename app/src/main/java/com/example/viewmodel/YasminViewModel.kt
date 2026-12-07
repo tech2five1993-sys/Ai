@@ -38,6 +38,8 @@ import com.example.voice.ElevenLabsVoicePreset
 import com.example.voice.OwnerVoiceprint
 import com.example.voice.SystemTtsVoiceItem
 import com.example.voice.VoiceFeatureProfile
+import com.example.voice.VoiceLatencySnapshot
+import com.example.voice.VoiceLatencyTracker
 import com.example.voice.VoiceUiSnapshot
 import com.example.voice.VoiceprintAnalyzer
 import com.example.voice.YasminVoiceForegroundService
@@ -118,6 +120,7 @@ class YasminViewModel(
 
     val avatarSnapshot: StateFlow<AvatarSnapshot> = container.avatarManager.snapshot
     val voiceState: StateFlow<VoiceUiSnapshot> = container.voiceManager.state
+    val voiceLatency: StateFlow<VoiceLatencySnapshot> = VoiceLatencyTracker.snapshot
     val systemTtsVoices: StateFlow<List<SystemTtsVoiceItem>> = container.voiceManager.systemVoices
     val elevenLabsVoices: StateFlow<List<ElevenLabsVoicePreset>> = container.elevenLabsManager.availableVoices
     val broadcastRoomState: StateFlow<BroadcastRoomState> = container.broadcastRoomManager.roomState
@@ -231,6 +234,9 @@ class YasminViewModel(
             }
         }
         refreshInitialProviderStatuses()
+        viewModelScope.launch {
+            container.geminiManager.prewarmConnection()
+        }
     }
 
     private fun refreshInitialProviderStatuses() {
@@ -696,16 +702,16 @@ class YasminViewModel(
 
     private fun extractSpeakableClause(buffer: StringBuilder, isFirstClause: Boolean): String? {
         val text = buffer.toString()
-        // Flush on sentence boundaries (. ! ? । newline) as soon as >= 6 chars are ready (<1s latency)
+        // Ultra-fast flush on sentence boundaries (. ! ? । newline) as soon as >= 4 chars are ready
         val endIdx = text.indexOfFirst { it == '.' || it == '!' || it == '?' || it == '।' || it == '\n' }
-        if (endIdx >= 6) {
+        if (endIdx >= 4) {
             val clause = text.substring(0, endIdx + 1).trim()
             buffer.delete(0, endIdx + 1)
             return clause
         }
-        if (isFirstClause && text.length >= 28) {
+        if (isFirstClause && text.length >= 18) {
             val commaIdx = text.indexOfFirst { it == ',' || it == ';' || it == ':' }
-            if (commaIdx >= 12) {
+            if (commaIdx >= 8) {
                 val clause = text.substring(0, commaIdx + 1).trim()
                 buffer.delete(0, commaIdx + 1)
                 return clause
@@ -770,26 +776,120 @@ class YasminViewModel(
         }
     }
 
-    // Live Instant Voice (Defaults to Gemini 3.8 Live Direct Mic — zero SpeechRecognizer Error 11!)
+    // Ultra-Fast Live Voice: uses persistent Gemini Live WebSocket when available,
+    // with automatic fallback to fast 420ms-VAD Direct Mic streaming.
     fun startVoiceCapture(wakeWordOnly: Boolean = false, liveSession: Boolean = true) {
         activeGenerationJob?.cancel()
+        val currentSettings = settings.value
         if (wakeWordOnly) {
             container.voiceManager.startListening(
-                settings = settings.value,
+                settings = currentSettings,
                 wakeWordOnly = true,
                 liveSession = false
             ) { spokenText ->
                 sendPrompt(spokenText, speakAfterReply = true, liveVoiceMode = true)
             }
+            return
+        }
+
+        if (liveSession) {
+            viewModelScope.launch {
+                val sysInstruction = container.aiBrainManager.buildSystemInstruction(
+                    settings = currentSettings,
+                    userQuery = "",
+                    liveVoiceMode = true
+                )
+                container.voiceManager.startRealtimeLiveConversation(
+                    settings = currentSettings,
+                    systemInstruction = sysInstruction,
+                    onLiveTranscriptUpdate = { _, assistantPartial ->
+                        if (assistantPartial.isNotBlank()) {
+                            _chatState.value = _chatState.value.copy(
+                                streamingReply = assistantPartial,
+                                lastVoiceReply = assistantPartial
+                            )
+                        }
+                    },
+                    onTurnComplete = { userText, assistantText ->
+                        handleLiveWebSocketTurnComplete(userText, assistantText)
+                    },
+                    onFallbackToDirectCapture = {
+                        container.voiceManager.startDirectLiveAudioListening(
+                            settings = settings.value,
+                            onBargeIn = {
+                                activeGenerationJob?.cancel()
+                            }
+                        ) { wavBytes ->
+                            sendLiveAudioPrompt(wavBytes)
+                        }
+                    }
+                )
+            }
         } else {
             container.voiceManager.startDirectLiveAudioListening(
-                settings = settings.value,
+                settings = currentSettings,
                 onBargeIn = {
                     activeGenerationJob?.cancel()
                 }
             ) { wavBytes ->
                 sendLiveAudioPrompt(wavBytes)
             }
+        }
+    }
+
+    private fun handleLiveWebSocketTurnComplete(userText: String, assistantText: String) {
+        val cleanUser = userText.trim()
+        val cleanAssistant = assistantText.trim()
+        if (cleanUser.isBlank() && cleanAssistant.isBlank()) return
+
+        viewModelScope.launch {
+            val currentSettings = settings.value
+            val convId = _activeConversationId.value ?: container.memoryManager.createConversation(
+                title = cleanUser.ifBlank { "Gemini Live Talk" }.take(44),
+                personality = currentSettings.personality.label
+            ).also {
+                _activeConversationId.value = it
+                _chatState.value = _chatState.value.copy(activeConversationId = it)
+            }
+
+            if (cleanUser.isNotBlank()) {
+                container.memoryManager.appendMessage(
+                    conversationId = convId,
+                    role = "user",
+                    content = cleanUser
+                )
+                // Execute hands-free phone control commands immediately if spoken during Live WS!
+                val action = container.aiBrainManager.detectPlannedAction(
+                    prompt = cleanUser,
+                    settings = currentSettings,
+                    fastOnly = true
+                )
+                if (action != null && !action.requiresConfirmation) {
+                    val resultText = container.automationManager.executeConfirmedAction(action, currentSettings)
+                    container.memoryManager.appendMessage(
+                        conversationId = convId,
+                        role = "action",
+                        content = "Auto Action (${action.actionType} → ${action.target}): $resultText",
+                        providerUsed = "Phone Control"
+                    )
+                    _chatState.value = _chatState.value.copy(statusBanner = resultText)
+                }
+            }
+
+            if (cleanAssistant.isNotBlank()) {
+                container.memoryManager.appendMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = cleanAssistant,
+                    providerUsed = "Gemini Live WebSocket"
+                )
+            }
+
+            _chatState.value = _chatState.value.copy(
+                isGenerating = false,
+                streamingReply = "",
+                lastVoiceReply = cleanAssistant.ifBlank { _chatState.value.lastVoiceReply }
+            )
         }
     }
 

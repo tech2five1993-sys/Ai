@@ -93,14 +93,14 @@ class SettingsManager(private val context: Context) {
     }
 
     private fun resolveCharacterStyle(raw: String?): HomeCharacterStyle {
-        if (raw.isNullOrBlank()) return HomeCharacterStyle.HEADPHONES_GIRL
+        if (raw.isNullOrBlank()) return HomeCharacterStyle.STUDIO_SAREE_GIRL
         runCatching { return HomeCharacterStyle.valueOf(raw) }
         return when (raw) {
             "CYBER_YASMIN" -> HomeCharacterStyle.ELEGANT_GIRL
             "DANCE_GOLD" -> HomeCharacterStyle.DANCE_GIRL
             "CASUAL_HEADPHONES" -> HomeCharacterStyle.HEADPHONES_GIRL
             "BRIDAL_ROYAL" -> HomeCharacterStyle.BRIDAL_GIRL
-            else -> HomeCharacterStyle.HEADPHONES_GIRL
+            else -> HomeCharacterStyle.STUDIO_SAREE_GIRL
         }
     }
 

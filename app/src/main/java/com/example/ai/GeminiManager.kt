@@ -31,12 +31,14 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import com.example.voice.VoiceLatencyTracker
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -70,10 +72,26 @@ class GeminiManager(
     }
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
         .build()
+
+    /** Pre-warms TLS/HTTP2 socket to generativelanguage.googleapis.com to save ~250ms on first turn. */
+    suspend fun prewarmConnection() = withContext(Dispatchers.IO) {
+        val key = securityManager.geminiApiKey.value.trim()
+        if (key.isEmpty()) return@withContext
+        runCatching {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$MODEL_LIVE_3_8")
+                .addHeader("x-goog-api-key", key)
+                .head()
+                .build()
+            httpClient.newCall(req).execute().close()
+        }
+    }
 
     fun isFirebaseAvailable(): Boolean {
         return try {
@@ -315,6 +333,7 @@ class GeminiManager(
                 chat.sendMessageStream(inputContent).collect { chunk ->
                     val delta = chunk.text
                     if (!delta.isNullOrEmpty()) {
+                        VoiceLatencyTracker.markFirstAiByte()
                         sb.append(delta)
                         onDelta?.invoke(delta)
                         onChunk(sb.toString())
@@ -567,6 +586,7 @@ class GeminiManager(
                         for (i in 0 until parts.length()) {
                             val delta = parts.optJSONObject(i)?.optString("text").orEmpty()
                             if (delta.isNotEmpty()) {
+                                VoiceLatencyTracker.markFirstAiByte()
                                 sb.append(delta)
                                 onDelta?.invoke(delta)
                                 onChunk(sb.toString())

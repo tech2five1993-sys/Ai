@@ -91,6 +91,7 @@ fun LiveTalkScreen(
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val voiceLatency by viewModel.voiceLatency.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
     val chatState by viewModel.chatState.collectAsStateWithLifecycle()
     val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
@@ -167,12 +168,19 @@ fun LiveTalkScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                val latencySuffix = if (voiceLatency.lastFirstAudioMs > 0L) {
+                    " · ${voiceLatency.lastFirstAudioMs}ms"
+                } else if (voiceLatency.wsConnected) {
+                    " · WS"
+                } else {
+                    ""
+                }
                 GlowStatusChip(
                     text = when {
-                        voiceState.isListening -> "LIVE · LISTENING"
-                        voiceState.isSpeaking -> "LIVE · SPEAKING"
-                        chatState.isGenerating -> "GEMINI 3.8 REPLY..."
-                        else -> "GEMINI 3.8 LIVE"
+                        voiceState.isListening -> "LIVE$latencySuffix"
+                        voiceState.isSpeaking -> "SPEAKING$latencySuffix"
+                        chatState.isGenerating -> "REPLYING..."
+                        else -> "GEMINI LIVE$latencySuffix"
                     },
                     color = when {
                         voiceState.isListening -> TelemetryCyan

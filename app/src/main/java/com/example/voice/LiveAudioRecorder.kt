@@ -36,16 +36,197 @@ class LiveAudioRecorder(private val context: Context) {
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         private const val MAX_RECORD_MS = 14_000L
-        private const val WAIT_FOR_SPEECH_MS = 5_500L
-        private const val SILENCE_FINISH_MS = 650L
+        private const val WAIT_FOR_SPEECH_MS = 5_000L
+        private const val SILENCE_FINISH_MS = 420L
+        private const val FRAME_SAMPLES = 640 // 40ms @ 16kHz -> ultra-low VAD & streaming latency
     }
 
     private var recordJob: Job? = null
+    private var streamJob: Job? = null
     private var bargeInJob: Job? = null
     @Volatile private var manualFinishRequested = false
     @Volatile private var cancelled = false
 
     fun isRecording(): Boolean = recordJob?.isActive == true
+    fun isStreaming(): Boolean = streamJob?.isActive == true
+
+    /**
+     * Continuous real-time 16kHz PCM16 microphone streamer for persistent Gemini Live WebSocket.
+     * - Streams crisp 80ms PCM packets (2560 bytes) immediately without waiting for recording to finish
+     * - Hardware AcousticEchoCanceler + NoiseSuppressor enable full-duplex natural Barge-In
+     * - Detects user speech start/end and triggers immediate local barge-in when user interrupts YASMIN
+     */
+    fun startRealtimePcmStream(
+        scope: CoroutineScope,
+        noiseCancellationEnabled: Boolean = true,
+        isAssistantSpeakingProvider: () -> Boolean,
+        onReady: () -> Unit,
+        onAmplitude: (Float) -> Unit,
+        onUserSpeechStarted: () -> Unit,
+        onUserSpeechEnded: () -> Unit,
+        onBargeInDetected: () -> Unit,
+        onPcmChunk: (ByteArray) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        cancel()
+        stopBargeInMonitor()
+        cancelled = false
+
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            onError("Microphone permission is required.")
+            return
+        }
+
+        streamJob = scope.launch(Dispatchers.IO) {
+            var recorder: AudioRecord? = null
+            var noiseSuppressor: NoiseSuppressor? = null
+            var echoCanceler: AcousticEchoCanceler? = null
+            try {
+                val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
+                if (minBuf <= 0) {
+                    throw IllegalStateException("AudioRecord stream init failed ($minBuf)")
+                }
+                val bufferSize = (minBuf * 2).coerceAtLeast(FRAME_SAMPLES * 4)
+                recorder = createBestRecorder(bufferSize)
+                    ?: throw IllegalStateException("Microphone is currently unavailable.")
+
+                val sessionId = recorder.audioSessionId
+                var aecEnabled = false
+                if (noiseCancellationEnabled) {
+                    if (NoiseSuppressor.isAvailable()) {
+                        noiseSuppressor = runCatching {
+                            NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                        }.getOrNull()
+                    }
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        echoCanceler = runCatching {
+                            AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                        }.getOrNull()
+                        aecEnabled = echoCanceler != null
+                    }
+                }
+
+                recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw IllegalStateException("Microphone is busy in another app.")
+                }
+
+                withContext(Dispatchers.Main) { onReady() }
+
+                val shortBuf = ShortArray(FRAME_SAMPLES) // 40ms
+                val packetOut = ByteArrayOutputStream(FRAME_SAMPLES * 4)
+                var framesInPacket = 0
+                var noiseFloor = 480.0
+                var userSpeaking = false
+                var lastVoiceAt = System.currentTimeMillis()
+                var consecutiveVoice = 0
+                var bargeInStreak = 0
+                val startedAt = System.currentTimeMillis()
+
+                while (isActive && !cancelled) {
+                    val read = recorder.read(shortBuf, 0, shortBuf.size)
+                    if (read <= 0) continue
+
+                    val now = System.currentTimeMillis()
+                    var sumSq = 0.0
+                    for (i in 0 until read) {
+                        val si = shortBuf[i].toInt()
+                        sumSq += si * si
+                    }
+                    val rms = sqrt(sumSq / read.coerceAtLeast(1))
+
+                    // Fast 100ms initial floor calibration
+                    if (now - startedAt < 100L) {
+                        noiseFloor = (noiseFloor * 0.65) + (rms * 0.35)
+                        continue
+                    }
+
+                    val assistantTalking = isAssistantSpeakingProvider()
+                    val voiceThreshold = (noiseFloor * 2.05).coerceIn(720.0, 2400.0)
+                    // Higher threshold during playback so speaker bleed never self-triggers, while real speech interrupts instantly
+                    val bargeInThreshold = if (aecEnabled) {
+                        (noiseFloor * 2.85).coerceIn(1350.0, 3200.0)
+                    } else {
+                        (noiseFloor * 3.8).coerceIn(2400.0, 4600.0)
+                    }
+
+                    if (assistantTalking) {
+                        if (rms > bargeInThreshold) {
+                            bargeInStreak++
+                            if (bargeInStreak >= 3) {
+                                bargeInStreak = 0
+                                userSpeaking = true
+                                lastVoiceAt = now
+                                withContext(Dispatchers.Main) { onBargeInDetected() }
+                            }
+                        } else {
+                            bargeInStreak = 0
+                        }
+                    } else {
+                        bargeInStreak = 0
+                        val normalized = ((rms - 220.0) / 3400.0).coerceIn(0.0, 1.0).toFloat()
+                        withContext(Dispatchers.Main) { onAmplitude(normalized) }
+
+                        if (rms > voiceThreshold) {
+                            consecutiveVoice++
+                            lastVoiceAt = now
+                            if (!userSpeaking && consecutiveVoice >= 2) {
+                                userSpeaking = true
+                                withContext(Dispatchers.Main) { onUserSpeechStarted() }
+                            }
+                        } else {
+                            consecutiveVoice = 0
+                            if (!userSpeaking) {
+                                noiseFloor = (noiseFloor * 0.92) + (rms * 0.08)
+                            } else if (now - lastVoiceAt >= SILENCE_FINISH_MS) {
+                                userSpeaking = false
+                                withContext(Dispatchers.Main) { onUserSpeechEnded() }
+                            }
+                        }
+                    }
+
+                    // Stream PCM continuously when user is speaking, idle-listening, or actively barging in;
+                    // suppress pure low-energy speaker bleed when AEC is absent
+                    val shouldTransmit = !assistantTalking || aecEnabled || rms > bargeInThreshold
+                    if (shouldTransmit) {
+                        for (i in 0 until read) {
+                            val si = shortBuf[i].toInt()
+                            packetOut.write(si and 0xFF)
+                            packetOut.write((si shr 8) and 0xFF)
+                        }
+                        framesInPacket++
+                        // Send every 2 frames (~80ms) for ultra-low latency + minimal WebSocket overhead
+                        if (framesInPacket >= 2) {
+                            val chunk = packetOut.toByteArray()
+                            packetOut.reset()
+                            framesInPacket = 0
+                            onPcmChunk(chunk)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Real-time mic stream failed"
+                DiagnosticsLogger.logError(DiagnosticCategory.VOICE, "Realtime Mic Stream Error", err)
+                withContext(Dispatchers.Main) {
+                    onAmplitude(0f)
+                    onError(err)
+                }
+            } finally {
+                runCatching { noiseSuppressor?.release() }
+                runCatching { echoCanceler?.release() }
+                runCatching {
+                    if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+                }
+                runCatching { recorder?.release() }
+            }
+        }
+    }
 
     fun startCapture(
         scope: CoroutineScope,
@@ -90,7 +271,7 @@ class LiveAudioRecorder(private val context: Context) {
                 if (minBuf <= 0) {
                     throw IllegalStateException("AudioRecord buffer initialization failed ($minBuf)")
                 }
-                val bufferSize = (minBuf * 2).coerceAtLeast(4096)
+                val bufferSize = (minBuf * 2).coerceAtLeast(FRAME_SAMPLES * 4)
 
                 recorder = createBestRecorder(bufferSize)
                     ?: throw IllegalStateException("Could not initialize device microphone.")
@@ -118,13 +299,13 @@ class LiveAudioRecorder(private val context: Context) {
 
                 val pcmOut = ByteArrayOutputStream(SAMPLE_RATE * 2 * 4)
                 val pcmSamples = ArrayList<Short>(SAMPLE_RATE * 4)
-                val shortBuf = ShortArray(1024)
+                val shortBuf = ShortArray(FRAME_SAMPLES) // 40ms frames
                 val byteBuf = ByteArray(shortBuf.size * 2)
 
                 val startedAt = System.currentTimeMillis()
                 var speechDetected = false
                 var lastVoiceAt = startedAt
-                var noiseFloor = 560.0
+                var noiseFloor = 520.0
                 var calibrationFrames = 0
                 var consecutiveVoiceFrames = 0
                 var totalVoicedFrames = 0
@@ -143,8 +324,8 @@ class LiveAudioRecorder(private val context: Context) {
                     }
                     val rms = sqrt(sumSq / read.coerceAtLeast(1))
 
-                    // Discard initial 280ms of mic warm-up / trailing speaker echo while calibrating ambient floor
-                    if (elapsed < 280L) {
+                    // Fast 120ms warm-up & ambient floor calibration
+                    if (elapsed < 120L) {
                         noiseFloor = (noiseFloor * 0.65) + (rms * 0.35)
                         calibrationFrames++
                         continue
@@ -159,22 +340,21 @@ class LiveAudioRecorder(private val context: Context) {
                     }
                     pcmOut.write(byteBuf, 0, read * 2)
 
-                    val normalized = ((rms - 280.0) / 3600.0).coerceIn(0.0, 1.0).toFloat()
+                    val normalized = ((rms - 250.0) / 3400.0).coerceIn(0.0, 1.0).toFloat()
                     withContext(Dispatchers.Main) { onAmplitude(normalized) }
 
-                    if (calibrationFrames < 6 && !speechDetected) {
+                    if (calibrationFrames < 5 && !speechDetected) {
                         noiseFloor = (noiseFloor * 0.72) + (rms * 0.28)
                         calibrationFrames++
                     }
 
-                    // Adaptive speech threshold that rejects room hiss/fan/speaker tail
-                    val voiceThreshold = (noiseFloor * 2.15).coerceIn(850.0, 2800.0)
+                    val voiceThreshold = (noiseFloor * 2.05).coerceIn(780.0, 2600.0)
                     if (rms > voiceThreshold) {
                         consecutiveVoiceFrames++
                         totalVoicedFrames++
                         lastVoiceAt = now
-                        // Require ~250ms (4 consecutive frames) of real human voice before locking speechDetected
-                        if (!speechDetected && consecutiveVoiceFrames >= 4) {
+                        // Lock speech after 2 consecutive 40ms frames (~80ms) for instant responsiveness
+                        if (!speechDetected && consecutiveVoiceFrames >= 2) {
                             speechDetected = true
                             withContext(Dispatchers.Main) { onSpeechStarted() }
                         }
@@ -194,8 +374,8 @@ class LiveAudioRecorder(private val context: Context) {
                 if (cancelled) return@launch
 
                 val rawPcm = pcmOut.toByteArray()
-                val hasUsableAudio = rawPcm.size >= (SAMPLE_RATE * 2 * 0.35).toInt() &&
-                    ((speechDetected && totalVoicedFrames >= 5) || (manualFinishRequested && totalVoicedFrames >= 2))
+                val hasUsableAudio = rawPcm.size >= (SAMPLE_RATE * 2 * 0.28).toInt() &&
+                    ((speechDetected && totalVoicedFrames >= 3) || (manualFinishRequested && totalVoicedFrames >= 2))
                 if (!hasUsableAudio) {
                     withContext(Dispatchers.Main) {
                         onAmplitude(0f)
@@ -226,9 +406,11 @@ class LiveAudioRecorder(private val context: Context) {
                 }
 
                 val wavBytes = wrapPcmAsWav(rawPcm, SAMPLE_RATE, 1, 16)
+                val silenceWaitMs = (System.currentTimeMillis() - lastVoiceAt).coerceAtLeast(0L)
+                VoiceLatencyTracker.markTurnStarted("Gemini 3.8 Fast Stream", micToSendMs = silenceWaitMs)
                 DiagnosticsLogger.logSuccess(
                     DiagnosticCategory.VOICE,
-                    "Voice Captured",
+                    "Voice Captured (${silenceWaitMs}ms cutoff)",
                     "Captured ${wavBytes.size / 1024} KB WAV (NC=${noiseSuppressor != null}, AEC=${echoCanceler != null})"
                 )
                 withContext(Dispatchers.Main) {
@@ -449,6 +631,8 @@ class LiveAudioRecorder(private val context: Context) {
         cancelled = true
         recordJob?.cancel()
         recordJob = null
+        streamJob?.cancel()
+        streamJob = null
     }
 
     private fun createBestRecorder(bufferSize: Int): AudioRecord? {

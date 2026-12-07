@@ -143,6 +143,7 @@ enum class HomeCharacterStyle(
     val outfitTitle: String,
     val subtitle: String
 ) {
+    STUDIO_SAREE_GIRL("studio_saree", "Yasmin Studio", "Royal Purple Saree", "Photorealistic studio companion with live lip-sync"),
     CASUAL_GIRL("casual", "Casual Girl", "Modern Casual Outfit", "Pastel lavender denim top & soft wavy hair"),
     TRADITIONAL_GIRL("traditional", "Traditional Girl", "Traditional Indian Outfit", "Royal teal & gold embroidered kurti with jhumkas"),
     BRIDAL_GIRL("bridal", "Bridal Girl", "Red Bridal Lehenga", "Crimson & gold bridal lehenga with maang tikka"),
@@ -261,7 +262,7 @@ data class YasminSettings(
     val glowIntensity: Float = 0.85f,
     val autoSpeakReplies: Boolean = false,
     val orbStyle: OrbStyle = OrbStyle.CLASSIC,
-    val homeCharacter: HomeCharacterStyle = HomeCharacterStyle.HEADPHONES_GIRL,
+    val homeCharacter: HomeCharacterStyle = HomeCharacterStyle.STUDIO_SAREE_GIRL,
     val homeVisualMode: HomeVisualMode = HomeVisualMode.CHARACTER,
     val characterAnimationEnabled: Boolean = true,
     val characterSizeScale: Float = 1.0f,

@@ -64,6 +64,16 @@ fun YasminLiveAvatarCanvas(
     modifier: Modifier = Modifier
 ) {
     val activeStyle = characterStyleOverride ?: settings.homeCharacter
+    if (activeStyle == HomeCharacterStyle.STUDIO_SAREE_GIRL) {
+        YasminStudioLivePortrait(
+            snapshot = snapshot,
+            settings = settings,
+            isPreviewCard = isPreviewCard,
+            onAvatarTapped = onAvatarTapped,
+            modifier = modifier
+        )
+        return
+    }
     val activeBg = backgroundOverride ?: settings.avatarBackground
     val palette = remember(activeStyle) { YasminAvatarPalettes.forStyle(activeStyle) }
 

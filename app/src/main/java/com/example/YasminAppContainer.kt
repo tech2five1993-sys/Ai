@@ -34,7 +34,7 @@ class YasminAppContainer(context: Context) {
         avatarManager = avatarManager
     )
     val elevenLabsManager: ElevenLabsManager = ElevenLabsManager(appContext, securityManager)
-    val voiceManager: VoiceManager = VoiceManager(appContext, elevenLabsManager, avatarManager)
+    val voiceManager: VoiceManager = VoiceManager(appContext, elevenLabsManager, avatarManager, securityManager)
     val automationManager: AutomationManager = AutomationManager(appContext)
     val broadcastRoomManager: BroadcastRoomManager = BroadcastRoomManager(securityManager)
     val connectorsManager: ConnectorsManager = ConnectorsManager()

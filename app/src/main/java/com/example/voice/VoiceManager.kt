@@ -2,6 +2,7 @@ package com.example.voice
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -16,6 +17,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
+import com.example.ai.GeminiLiveWebSocketClient
 import com.example.avatar.AvatarManager
 import com.example.avatar.PhonemeVisemeEngine
 import com.example.avatar.Viseme
@@ -23,10 +25,12 @@ import com.example.avatar.VisemeFrame
 import com.example.core.AvatarState
 import com.example.core.DiagnosticCategory
 import com.example.core.DiagnosticsLogger
+import com.example.core.SecurityManager
 import com.example.core.VoiceGender
 import com.example.core.VoicePreset
 import com.example.core.YasminLanguage
 import com.example.core.YasminSettings
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,24 +72,30 @@ data class VoiceUiSnapshot(
 class VoiceManager(
     private val context: Context,
     private val elevenLabsManager: ElevenLabsManager,
-    private val avatarManager: AvatarManager
+    private val avatarManager: AvatarManager,
+    private val securityManager: SecurityManager
 ) {
     companion object {
         private const val TAG = "VoiceManager"
-        private const val POST_SPEECH_COOLDOWN_MS = 900L
+        private const val POST_SPEECH_COOLDOWN_MS = 380L
         private const val SELF_ECHO_TEXT_WINDOW_MS = 5_000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val liveAudioRecorder = LiveAudioRecorder(context)
+    private val geminiLiveWs = GeminiLiveWebSocketClient()
+    private val pcmPlayer = LowLatencyPcmPlayer()
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     @Volatile private var communicationRoutingActive = false
+    @Volatile private var realtimeWsSessionActive = false
     @Volatile private var lastSpeechFinishedAtMs = 0L
     @Volatile private var lastSpokenNormalized = ""
 
     private val _state = MutableStateFlow(VoiceUiSnapshot())
     val state: StateFlow<VoiceUiSnapshot> = _state.asStateFlow()
+
+    val latencySnapshot: StateFlow<VoiceLatencySnapshot> = VoiceLatencyTracker.snapshot
 
     private val _systemVoices = MutableStateFlow<List<SystemTtsVoiceItem>>(emptyList())
     val systemVoices: StateFlow<List<SystemTtsVoiceItem>> = _systemVoices.asStateFlow()
@@ -207,6 +217,7 @@ class VoiceManager(
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         receivedRangeCallback.set(false)
+                        VoiceLatencyTracker.markFirstAudioPlayed()
                         val spokenText = utteranceId?.let { utteranceTextMap[it] }.orEmpty()
                         recordSpokenEchoReference(spokenText)
                         // Hard mic mute while assistant is speaking — guarantees zero self-echo!
@@ -390,6 +401,7 @@ class VoiceManager(
     }
 
     private fun handleSpeechFinished() {
+        VoiceLatencyTracker.markTurnCompleted()
         liveAudioRecorder.stopBargeInMonitor()
         androidTtsLipJob?.cancel()
         utteranceTextMap.clear()
@@ -427,8 +439,268 @@ class VoiceManager(
     }
 
     /**
-     * PRIMARY LIVE VOICE CAPTURE:
-     * Direct 16kHz hardware mic with NoiseSuppressor, AcousticEchoCanceler, 650ms fast silence cutoff,
+     * ULTRA-FAST PERSISTENT GEMINI LIVE WEBSOCKET CONVERSATION:
+     * Streams 16kHz PCM continuously -> receives 24kHz PCM natively -> plays with zero-buffer AudioTrack
+     * -> supports full-duplex natural Barge-In interruption in Hindi & English.
+     * Falls back seamlessly to startDirectLiveAudioListening when no custom Gemini API key is saved,
+     * ElevenLabs voice is selected, Owner Voice Lock is active, or WebSocket model is unsupported.
+     */
+    fun startRealtimeLiveConversation(
+        settings: YasminSettings,
+        systemInstruction: String,
+        onLiveTranscriptUpdate: (userPartial: String, assistantPartial: String) -> Unit,
+        onTurnComplete: (userText: String, assistantText: String) -> Unit,
+        onFallbackToDirectCapture: () -> Unit
+    ) {
+        activeSettings = settings
+        val apiKey = securityManager.geminiApiKey.value.trim()
+        val voiceLockActive = settings.voiceLockEnabled && settings.ownerVoiceprintJson.isNotBlank()
+
+        // If user is already in an active live WS session and speaking is playing, tapping mic triggers instant barge-in!
+        if (realtimeWsSessionActive && pcmPlayer.isPlaying()) {
+            pcmPlayer.flushImmediately(scope)
+            mainHandler.post {
+                _state.value = _state.value.copy(
+                    isSpeaking = false,
+                    isListening = true,
+                    audioLevel = 0f,
+                    statusText = "Sun rahi hoon... boliye"
+                )
+                avatarManager.onSpeechInterrupted()
+            }
+            return
+        }
+
+        // Route to fast direct streaming fallback if no custom Gemini key, ElevenLabs TTS is active, or Voice Lock is on
+        if (apiKey.isEmpty() || settings.elevenLabsEnabled || voiceLockActive) {
+            onFallbackToDirectCapture()
+            return
+        }
+
+        enableCommunicationAudioRouting()
+        stopSpeaking(preserveLiveSession = true)
+        runCatching { speechRecognizer?.cancel() }
+
+        pcmPlayer.configureCallbacks(
+            volume = settings.voiceVolume,
+            sensitivity = settings.mouthSensitivity,
+            onLevel = { lvl ->
+                _state.value = _state.value.copy(audioLevel = lvl)
+            },
+            onVisemeFrame = { frame ->
+                if (settings.lipSyncEnabled && settings.audioSyncEnabled) {
+                    avatarManager.updateViseme(frame)
+                } else {
+                    avatarManager.resetMouthToNeutral()
+                }
+            },
+            onStarted = {
+                _state.value = _state.value.copy(
+                    isSpeaking = true,
+                    isListening = true,
+                    statusText = "Speaking (Live WS — interrupt anytime)..."
+                )
+                avatarManager.setState(AvatarState.SPEAKING, "Speaking")
+            },
+            onDrained = {
+                if (realtimeWsSessionActive) {
+                    _state.value = _state.value.copy(
+                        isSpeaking = false,
+                        isListening = true,
+                        audioLevel = 0f,
+                        statusText = "Listening (Live WebSocket)..."
+                    )
+                    avatarManager.resetMouthToNeutral()
+                    avatarManager.setState(AvatarState.LISTENING, "Listening...")
+                }
+            }
+        )
+        pcmPlayer.prepare(scope)
+
+        _state.value = _state.value.copy(
+            isLiveSessionActive = true,
+            isDirectAudioMode = true,
+            lastError = null,
+            activeVoiceEngine = "Gemini Live WebSocket",
+            statusText = "Connecting Gemini Live..."
+        )
+        avatarManager.setState(AvatarState.THINKING, "Connecting...")
+
+        var liveUserPartial = ""
+        var liveAssistantPartial = ""
+        val fallbackTriggered = AtomicBoolean(false)
+
+        geminiLiveWs.connectOrReuse(
+            apiKey = apiKey,
+            systemInstruction = systemInstruction,
+            voicePreset = settings.selectedVoice,
+            coroutineScope = scope,
+            sessionListener = object : GeminiLiveWebSocketClient.Listener {
+                override fun onSessionReady(modelName: String) {
+                    realtimeWsSessionActive = true
+                    val shortModel = modelName.substringAfterLast("/")
+                    mainHandler.post {
+                        _state.value = _state.value.copy(
+                            isLiveSessionActive = true,
+                            isListening = true,
+                            activeVoiceEngine = "Gemini Live WS ($shortModel)",
+                            statusText = "Listening Live (Hindi & English)..."
+                        )
+                        avatarManager.setState(AvatarState.LISTENING, "Listening...")
+                    }
+
+                    if (!liveAudioRecorder.isStreaming()) {
+                        liveAudioRecorder.startRealtimePcmStream(
+                            scope = scope,
+                            noiseCancellationEnabled = settings.noiseCancellationEnabled,
+                            isAssistantSpeakingProvider = { pcmPlayer.isPlaying() },
+                            onReady = {
+                                _state.value = _state.value.copy(
+                                    isListening = true,
+                                    isLiveSessionActive = true,
+                                    statusText = "Listening Live (Instant Stream)..."
+                                )
+                            },
+                            onAmplitude = { amp ->
+                                if (!pcmPlayer.isPlaying()) {
+                                    _state.value = _state.value.copy(audioLevel = amp)
+                                }
+                            },
+                            onUserSpeechStarted = {
+                                _state.value = _state.value.copy(
+                                    statusText = "Sun rahi hoon..."
+                                )
+                            },
+                            onUserSpeechEnded = {
+                                VoiceLatencyTracker.markTurnStarted("Gemini Live WebSocket", 40L)
+                                if (!pcmPlayer.isPlaying()) {
+                                    _state.value = _state.value.copy(statusText = "Replying live...")
+                                    avatarManager.setState(AvatarState.THINKING, "Replying...")
+                                }
+                            },
+                            onBargeInDetected = {
+                                // Natural full-duplex Barge-In: flush speaker immediately!
+                                pcmPlayer.flushImmediately(scope)
+                                liveAssistantPartial = ""
+                                _state.value = _state.value.copy(
+                                    isSpeaking = false,
+                                    isListening = true,
+                                    audioLevel = 0f,
+                                    statusText = "Sun rahi hoon... boliye"
+                                )
+                                avatarManager.onSpeechInterrupted()
+                            },
+                            onPcmChunk = { pcm16k ->
+                                geminiLiveWs.sendAudioChunk(pcm16k)
+                            },
+                            onError = { errMsg ->
+                                realtimeWsSessionActive = false
+                                _state.value = _state.value.copy(
+                                    isListening = false,
+                                    isLiveSessionActive = false,
+                                    lastError = errMsg,
+                                    statusText = errMsg
+                                )
+                                avatarManager.setState(AvatarState.ERROR, "Mic error")
+                            }
+                        )
+                    }
+                }
+
+                override fun onAudioChunkReceived(pcm24kBytes: ByteArray) {
+                    pcmPlayer.enqueuePcmChunk(pcm24kBytes)
+                }
+
+                override fun onInputTranscriptDelta(text: String) {
+                    liveUserPartial = text
+                    mainHandler.post {
+                        _state.value = _state.value.copy(partialTranscript = text)
+                        onLiveTranscriptUpdate(liveUserPartial, liveAssistantPartial)
+                    }
+                }
+
+                override fun onOutputTranscriptDelta(text: String) {
+                    liveAssistantPartial = text
+                    mainHandler.post {
+                        onLiveTranscriptUpdate(liveUserPartial, liveAssistantPartial)
+                    }
+                }
+
+                override fun onModelInterrupted() {
+                    pcmPlayer.flushImmediately(scope)
+                    liveAssistantPartial = ""
+                    mainHandler.post {
+                        _state.value = _state.value.copy(
+                            isSpeaking = false,
+                            isListening = true,
+                            audioLevel = 0f,
+                            statusText = "Sun rahi hoon... boliye"
+                        )
+                        avatarManager.onSpeechInterrupted()
+                    }
+                }
+
+                override fun onTurnComplete(fullUserTranscript: String, fullAssistantTranscript: String) {
+                    pcmPlayer.markTurnStreamComplete()
+                    liveUserPartial = ""
+                    liveAssistantPartial = ""
+                    mainHandler.post {
+                        if (fullUserTranscript.isNotBlank()) {
+                            _state.value = _state.value.copy(
+                                lastFinalTranscript = fullUserTranscript,
+                                partialTranscript = ""
+                            )
+                        }
+                        onTurnComplete(fullUserTranscript, fullAssistantTranscript)
+                    }
+                }
+
+                override fun onFallbackRequired(reason: String) {
+                    if (!fallbackTriggered.compareAndSet(false, true)) return
+                    Log.w(TAG, "Gemini Live WS falling back to fast direct streaming: $reason")
+                    realtimeWsSessionActive = false
+                    liveAudioRecorder.cancel()
+                    pcmPlayer.flushImmediately(null)
+                    mainHandler.post {
+                        onFallbackToDirectCapture()
+                    }
+                }
+
+                override fun onClosed(reason: String) {
+                    realtimeWsSessionActive = false
+                    liveAudioRecorder.cancel()
+                    mainHandler.post {
+                        if (_state.value.isLiveSessionActive && !fallbackTriggered.get()) {
+                            _state.value = _state.value.copy(
+                                isListening = false,
+                                isSpeaking = false,
+                                isLiveSessionActive = false,
+                                audioLevel = 0f,
+                                statusText = "Live session closed"
+                            )
+                            avatarManager.setState(AvatarState.IDLE, "Standing by")
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    /** Sends a compressed JPEG frame of the user's shared screen into the active persistent Live WS session. */
+    fun sendLiveScreenFrame(bitmap: Bitmap) {
+        if (!realtimeWsSessionActive || !geminiLiveWs.isReady()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val out = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
+                geminiLiveWs.sendScreenFrameJpeg(out.toByteArray())
+            }
+        }
+    }
+
+    /**
+     * PRIMARY LIVE VOICE CAPTURE (Fallback / ElevenLabs / Owner Voice Lock):
+     * Direct 16kHz hardware mic with NoiseSuppressor, AcousticEchoCanceler, 420ms fast silence cutoff,
      * and optional Owner Voice Lock speaker verification.
      */
     fun startDirectLiveAudioListening(
@@ -730,12 +1002,16 @@ class VoiceManager(
     }
 
     fun stopListening() {
+        realtimeWsSessionActive = false
         liveAudioRecorder.cancel()
         liveAudioRecorder.stopBargeInMonitor()
+        pcmPlayer.flushImmediately(null)
+        geminiLiveWs.close()
         restoreNormalAudioRouting()
         mainHandler.post {
             _state.value = _state.value.copy(
                 isListening = false,
+                isSpeaking = false,
                 isWakeWordWaiting = false,
                 isLiveSessionActive = false,
                 audioLevel = 0f,
@@ -745,6 +1021,7 @@ class VoiceManager(
                 speechRecognizer?.stopListening()
                 speechRecognizer?.cancel()
             }
+            avatarManager.resetMouthToNeutral()
             avatarManager.setState(AvatarState.IDLE, "Standing by")
         }
     }
@@ -1022,9 +1299,12 @@ class VoiceManager(
         queuedUtterances.set(0)
         utteranceTextMap.clear()
         androidTtsLipJob?.cancel()
+        pcmPlayer.flushImmediately(if (preserveLiveSession && realtimeWsSessionActive) scope else null)
         elevenLabsManager.stopPlayback()
         runCatching { tts?.stop() }
         if (!preserveLiveSession) {
+            realtimeWsSessionActive = false
+            geminiLiveWs.close()
             restoreNormalAudioRouting()
         }
         _state.value = _state.value.copy(
@@ -1045,6 +1325,8 @@ class VoiceManager(
     fun shutdown() {
         stopListening()
         stopSpeaking(preserveLiveSession = false)
+        pcmPlayer.release()
+        geminiLiveWs.close()
         restoreNormalAudioRouting()
         runCatching { speechRecognizer?.destroy() }
         runCatching { tts?.shutdown() }

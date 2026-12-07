@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +94,7 @@ fun DiagnosticsSubPanel(viewModel: YasminViewModel) {
     val clipboard = LocalClipboardManager.current
     val entries by DiagnosticsLogger.entries.collectAsStateWithLifecycle()
     val health by DiagnosticsLogger.health.collectAsStateWithLifecycle()
+    val latency by viewModel.voiceLatency.collectAsStateWithLifecycle()
 
     var selectedFilter by remember { mutableStateOf(LogFilter.ALL) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
@@ -116,6 +118,78 @@ fun DiagnosticsSubPanel(viewModel: YasminViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Real-Time Voice Latency Profiler Card
+        YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Speed, contentDescription = null, tint = EmeraldOnline)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Real-Time Voice Latency Profiler",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = StarlightWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                GlowStatusChip(
+                    text = if (latency.wsConnected) "WS LIVE" else "READY",
+                    color = if (latency.wsConnected) EmeraldOnline else TelemetryCyan
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Transport: ${latency.transportMode}${if (latency.activeModel.isNotBlank()) " · ${latency.activeModel.substringAfterLast("/")}" else ""}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TelemetryCyan
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LatencyMetricChip(
+                    label = "WS Connect",
+                    value = if (latency.wsConnectMs > 0L) "${latency.wsConnectMs}ms" else "--",
+                    modifier = Modifier.weight(1f)
+                )
+                LatencyMetricChip(
+                    label = "First Byte",
+                    value = if (latency.lastFirstByteMs > 0L) "${latency.lastFirstByteMs}ms" else "--",
+                    modifier = Modifier.weight(1f)
+                )
+                LatencyMetricChip(
+                    label = "First Audio",
+                    value = if (latency.lastFirstAudioMs > 0L) "${latency.lastFirstAudioMs}ms" else "--",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LatencyMetricChip(
+                    label = "Avg Audio",
+                    value = if (latency.averageFirstAudioMs > 0L) "${latency.averageFirstAudioMs}ms" else "--",
+                    modifier = Modifier.weight(1f)
+                )
+                LatencyMetricChip(
+                    label = "Barge-In Stop",
+                    value = if (latency.lastBargeInStopMs > 0L) "${latency.lastBargeInStopMs}ms" else "--",
+                    modifier = Modifier.weight(1f)
+                )
+                LatencyMetricChip(
+                    label = "Turns",
+                    value = "${latency.completedTurns}",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
         // Health Checklist Card
         YasminGlowCard(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -334,3 +408,35 @@ private fun DiagnosticLogCard(entry: DiagnosticEntry, formattedTime: String) {
         }
     }
 }
+
+@Composable
+private fun LatencyMetricChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .border(1.dp, GlowingBorderColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+        shape = RoundedCornerShape(12.dp),
+        color = AmethystSurfaceHigh
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                color = StarlightWhite,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MistLavender
+            )
+        }
+    }
+}
+

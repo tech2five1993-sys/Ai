@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +77,7 @@ import com.example.ui.screens.ForgeScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTalkScreen
+import com.example.ui.screens.SettingsNavigationState
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AmethystSurface
 import com.example.ui.theme.AmberPending
@@ -141,9 +143,11 @@ private val RailTabs = listOf(
 @Composable
 fun MainAppStructure(viewModel: YasminViewModel) {
     var currentDestination by rememberSaveable { mutableStateOf(YasminDestination.HOME) }
+    var previousDestination by rememberSaveable { mutableStateOf(YasminDestination.HOME) }
     var diagnosticsTrigger by rememberSaveable { mutableStateOf(0) }
     var didShowStartupPermissions by rememberSaveable { mutableStateOf(false) }
     var showStartupPermissionsDialog by rememberSaveable { mutableStateOf(false) }
+    val settingsNavState = remember { SettingsNavigationState() }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val avatarSnapshot by viewModel.avatarSnapshot.collectAsStateWithLifecycle()
@@ -171,13 +175,31 @@ fun MainAppStructure(viewModel: YasminViewModel) {
         }
     }
 
+    fun navigateTo(target: YasminDestination) {
+        if (target == currentDestination) {
+            // Re-tapping Settings tab while inside a sub-screen returns cleanly to Settings Hub
+            if (target == YasminDestination.SETTINGS && settingsNavState.canGoBack) {
+                settingsNavState.resetToHub()
+            }
+            return
+        }
+        if (currentDestination != YasminDestination.FORGE) {
+            previousDestination = currentDestination
+        }
+        currentDestination = target
+    }
+
     fun openDiagnostics() {
         diagnosticsTrigger += 1
-        currentDestination = YasminDestination.SETTINGS
+        navigateTo(YasminDestination.SETTINGS)
     }
 
     BackHandler(enabled = currentDestination != YasminDestination.HOME) {
-        currentDestination = YasminDestination.HOME
+        currentDestination = if (currentDestination == YasminDestination.FORGE) {
+            previousDestination
+        } else {
+            YasminDestination.HOME
+        }
     }
 
     BoxWithConstraints(
@@ -205,7 +227,7 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                             val selected = currentDestination == tab.destination
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentDestination = tab.destination },
+                                onClick = { navigateTo(tab.destination) },
                                 modifier = Modifier.testTag("nav_tab_${tab.destination.route}"),
                                 icon = {
                                     Icon(
@@ -233,10 +255,13 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                     Box(modifier = Modifier.weight(1f)) {
                         DestinationHost(
                             destination = currentDestination,
+                            previousDestination = previousDestination,
+                            settingsNavState = settingsNavState,
                             viewModel = viewModel,
                             diagnosticsTrigger = diagnosticsTrigger,
+                            onConsumeDiagnosticsTrigger = { diagnosticsTrigger = 0 },
                             onOpenDiagnostics = { openDiagnostics() },
-                            onNavigate = { currentDestination = it }
+                            onNavigate = { navigateTo(it) }
                         )
                     }
                 }
@@ -253,10 +278,13 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                 ) {
                     DestinationHost(
                         destination = currentDestination,
+                        previousDestination = previousDestination,
+                        settingsNavState = settingsNavState,
                         viewModel = viewModel,
                         diagnosticsTrigger = diagnosticsTrigger,
+                        onConsumeDiagnosticsTrigger = { diagnosticsTrigger = 0 },
                         onOpenDiagnostics = { openDiagnostics() },
-                        onNavigate = { currentDestination = it }
+                        onNavigate = { navigateTo(it) }
                     )
 
                     // Floating Translucent Capsule Bottom Navigation matching LIA screenshots
@@ -266,7 +294,7 @@ fun MainAppStructure(viewModel: YasminViewModel) {
                         avatarState = avatarSnapshot.state,
                         audioLevel = voiceState.audioLevel,
                         reduceMotion = settings.reduceMotion,
-                        onSelect = { currentDestination = it },
+                        onSelect = { navigateTo(it) },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
@@ -426,8 +454,11 @@ private fun CapsuleNavItem(
 @Composable
 private fun DestinationHost(
     destination: YasminDestination,
+    previousDestination: YasminDestination,
+    settingsNavState: SettingsNavigationState,
     viewModel: YasminViewModel,
     diagnosticsTrigger: Int,
+    onConsumeDiagnosticsTrigger: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onNavigate: (YasminDestination) -> Unit
 ) {
@@ -452,11 +483,13 @@ private fun DestinationHost(
         YasminDestination.SETTINGS -> SettingsScreen(
             viewModel = viewModel,
             onNavigateRoot = onNavigate,
-            openDiagnosticsTrigger = diagnosticsTrigger
+            navState = settingsNavState,
+            openDiagnosticsTrigger = diagnosticsTrigger,
+            onConsumeDiagnosticsTrigger = onConsumeDiagnosticsTrigger
         )
         YasminDestination.FORGE -> ForgeScreen(
             viewModel = viewModel,
-            onBack = { onNavigate(YasminDestination.HOME) }
+            onBack = { onNavigate(previousDestination) }
         )
     }
 }
