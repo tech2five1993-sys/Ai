@@ -116,7 +116,7 @@ fun HomeScreen(
     }
 
     fun triggerLiveMic() {
-        if (voiceState.isListening || voiceState.isSpeaking) {
+        if (voiceState.isListening || voiceState.isSpeaking || voiceState.isLiveSessionActive) {
             viewModel.stopVoiceCapture()
             return
         }
@@ -434,6 +434,7 @@ fun HomeScreen(
                 voiceState.isListening -> "Listening..."
                 chatState.isGenerating -> "Thinking..."
                 voiceState.isSpeaking -> "${settings.assistantName} is speaking"
+                voiceState.isLiveSessionActive -> "Connecting Live..."
                 else -> "Hello ${settings.userName}!"
             }
             val secondarySubtitle = when {
@@ -441,7 +442,7 @@ fun HomeScreen(
                 voiceState.partialTranscript.isNotBlank() -> "\"${voiceState.partialTranscript}\""
                 chatState.streamingReply.isNotBlank() -> chatState.streamingReply
                 voiceState.isSpeaking && chatState.lastVoiceReply.isNotBlank() -> chatState.lastVoiceReply
-                voiceState.isListening -> voiceState.statusText
+                voiceState.isListening || voiceState.isLiveSessionActive -> voiceState.statusText
                 else -> "How can I help you today?"
             }
 
@@ -622,7 +623,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (voiceState.isListening || voiceState.isSpeaking) {
+                            imageVector = if (voiceState.isListening || voiceState.isSpeaking || voiceState.isLiveSessionActive) {
                                 Icons.Filled.Stop
                             } else {
                                 Icons.Filled.Mic

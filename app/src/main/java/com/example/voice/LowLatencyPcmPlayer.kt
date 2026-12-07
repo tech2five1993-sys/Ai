@@ -96,18 +96,26 @@ class LowLatencyPcmPlayer {
             .setChannelMask(CHANNEL_OUT)
             .build()
 
-        val builder = AudioTrack.Builder()
-            .setAudioAttributes(attrs)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferSize)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        // Use PERFORMANCE_MODE_NONE for 100% OEM compatibility at 24kHz (fast-mixer LOW_LATENCY rejects 24kHz on many phones)
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+                    }
+                }
+                .build()
+        }.getOrElse { err ->
+            Log.e(TAG, "Failed to initialize 24kHz AudioTrack", err)
+            return
         }
-
-        val track = runCatching { builder.build() }.getOrElse { err ->
-            Log.e(TAG, "Failed to initialize low-latency AudioTrack", err)
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            Log.e(TAG, "AudioTrack not initialized (state=${track.state})")
+            runCatching { track.release() }
             return
         }
         track.setVolume(currentVolume)

@@ -43,13 +43,13 @@ class LiveAudioRecorder(private val context: Context) {
         private const val PRE_ROLL_FRAMES = 8 // 320ms look-back so first syllable is never clipped
 
         /**
-         * Spectral zero-crossing-rate check for near-field human speech.
-         * Rejects pure low-frequency rumble/thumps (<0.015) and harsh high-frequency fan hiss (>0.32).
+         * Spectral zero-crossing-rate check for human speech.
+         * Accepts natural Hindi/English vowels & consonants (0.008..0.38) while rejecting pure DC hum and harsh static hiss.
          */
         fun isHumanSpeechZcr(zeroCrossings: Int, sampleCount: Int): Boolean {
             if (sampleCount <= 0) return false
             val zcr = zeroCrossings.toFloat() / sampleCount.toFloat()
-            return zcr in 0.015f..0.32f
+            return zcr in 0.008f..0.38f
         }
     }
 
@@ -132,7 +132,7 @@ class LiveAudioRecorder(private val context: Context) {
                 val preRollQueue = ArrayDeque<ByteArray>(PRE_ROLL_FRAMES + 1)
                 val packetOut = ByteArrayOutputStream(FRAME_SAMPLES * 4)
                 var framesInPacket = 0
-                var noiseFloor = 540.0
+                var noiseFloor = 180.0
                 var userSpeaking = false
                 var speechStartedAt = 0L
                 var lastVoiceAt = System.currentTimeMillis()
@@ -159,16 +159,16 @@ class LiveAudioRecorder(private val context: Context) {
                     val rms = sqrt(sumSq / read.coerceAtLeast(1))
                     val speechLikeSpectrum = isHumanSpeechZcr(zeroCrossings, read)
 
-                    // 260ms ambient noise floor calibration so fan/TV/room hum is ignored
-                    if (now - startedAt < 260L) {
-                        noiseFloor = (noiseFloor * 0.68) + (rms * 0.32)
+                    // 200ms ambient noise floor calibration
+                    if (now - startedAt < 200L) {
+                        noiseFloor = (noiseFloor * 0.65) + (rms * 0.35)
                         continue
                     }
 
                     val assistantTalkingOrCooling = isAssistantSpeakingProvider()
 
                     // ECHO-PROOF HALF-DUPLEX GATE:
-                    // While YASMIN is speaking (or within 700ms post-speech room-echo decay):
+                    // While YASMIN is speaking (or within 650ms post-speech room-echo decay):
                     // - On phone loudspeaker (allowVoiceBargeIn == false): discard ALL mic frames so
                     //   YASMIN can NEVER hear her own voice or reply to herself!
                     // - On wired/Bluetooth headset (allowVoiceBargeIn == true): allow clean voice barge-in!
@@ -182,10 +182,10 @@ class LiveAudioRecorder(private val context: Context) {
                         preRollQueue.clear()
 
                         val headsetBargeInAllowed = allowVoiceBargeInProvider()
-                        val bargeInThreshold = (noiseFloor * 3.0).coerceIn(1450.0, 3400.0)
+                        val bargeInThreshold = (noiseFloor * 2.4).coerceIn(550.0, 2200.0)
                         if (headsetBargeInAllowed && rms > bargeInThreshold && speechLikeSpectrum) {
                             bargeInStreak++
-                            if (bargeInStreak >= 4) {
+                            if (bargeInStreak >= 3) {
                                 bargeInStreak = 0
                                 userSpeaking = true
                                 speechStartedAt = now
@@ -208,24 +208,26 @@ class LiveAudioRecorder(private val context: Context) {
                         frameBytes[i * 2 + 1] = ((si shr 8) and 0xFF).toByte()
                     }
 
-                    // Near-field primary speaker threshold rejects distant chatter, TV & room background
-                    val voiceThreshold = (noiseFloor * 2.65).coerceIn(1150.0, 3200.0)
-                    val continueThreshold = (voiceThreshold * 0.68).coerceAtLeast(780.0)
-                    val isNearFieldVoice = speechLikeSpectrum &&
-                        (if (userSpeaking) rms > continueThreshold else rms > voiceThreshold)
+                    // Realistic adaptive near-field threshold: reliably picks up normal conversational speech (260+ RMS)
+                    // while staying well above ambient room/fan hum (~1.9x noiseFloor).
+                    val voiceThreshold = (noiseFloor * 1.9).coerceIn(260.0, 1400.0)
+                    val continueThreshold = (voiceThreshold * 0.60).coerceAtLeast(160.0)
+                    val isNearFieldVoice = (speechLikeSpectrum &&
+                        (if (userSpeaking) rms > continueThreshold else rms > voiceThreshold)) ||
+                        rms > (voiceThreshold * 1.45)
 
                     val normalized = if (isNearFieldVoice || userSpeaking) {
-                        ((rms - 400.0) / 3600.0).coerceIn(0.0, 1.0).toFloat()
+                        ((rms - 120.0) / 2400.0).coerceIn(0.0, 1.0).toFloat()
                     } else {
-                        ((rms - 600.0) / 5200.0).coerceIn(0.0, 0.25).toFloat()
+                        ((rms - 120.0) / 3600.0).coerceIn(0.0, 0.25).toFloat()
                     }
                     withContext(Dispatchers.Main) { onAmplitude(normalized) }
 
                     if (isNearFieldVoice) {
                         consecutiveVoice++
                         lastVoiceAt = now
-                        if (!userSpeaking && consecutiveVoice >= 4) {
-                            // Open near-field gate and flush 320ms pre-roll so first syllable is intact!
+                        if (!userSpeaking && consecutiveVoice >= 2) {
+                            // Open near-field gate after 80ms of clear speech and flush 320ms pre-roll
                             userSpeaking = true
                             speechStartedAt = now
                             withContext(Dispatchers.Main) { onUserSpeechStarted() }
@@ -244,8 +246,9 @@ class LiveAudioRecorder(private val context: Context) {
                     } else {
                         consecutiveVoice = 0
                         if (!userSpeaking) {
-                            // Slowly track room background noise floor (TV/fan/AC)
-                            noiseFloor = (noiseFloor * 0.94) + (rms * 0.06)
+                            // Slowly track ambient noise floor without letting spikes permanently raise it
+                            val clampedRms = rms.coerceAtMost(noiseFloor * 2.2 + 200.0)
+                            noiseFloor = (noiseFloor * 0.94) + (clampedRms * 0.06)
                             if (preRollQueue.size >= PRE_ROLL_FRAMES) {
                                 preRollQueue.removeFirst()
                             }
@@ -380,7 +383,7 @@ class LiveAudioRecorder(private val context: Context) {
                 var speechDetected = false
                 var speechStartedAt = startedAt
                 var lastVoiceAt = startedAt
-                var noiseFloor = 560.0
+                var noiseFloor = 180.0
                 var calibrationFrames = 0
                 var consecutiveVoiceFrames = 0
                 var totalVoicedFrames = 0
@@ -407,22 +410,23 @@ class LiveAudioRecorder(private val context: Context) {
                     val rms = sqrt(sumSq / read.coerceAtLeast(1))
                     val speechLikeSpectrum = isHumanSpeechZcr(zeroCrossings, read)
 
-                    // 260ms warm-up & ambient room noise floor calibration
-                    if (elapsed < 260L) {
-                        noiseFloor = (noiseFloor * 0.68) + (rms * 0.32)
+                    // 200ms warm-up & ambient room noise floor calibration
+                    if (elapsed < 200L) {
+                        noiseFloor = (noiseFloor * 0.65) + (rms * 0.35)
                         calibrationFrames++
                         continue
                     }
 
-                    val voiceThreshold = (noiseFloor * 2.65).coerceIn(1150.0, 3200.0)
-                    val continueThreshold = (voiceThreshold * 0.68).coerceAtLeast(780.0)
-                    val isNearFieldVoice = speechLikeSpectrum &&
-                        (if (speechDetected) rms > continueThreshold else rms > voiceThreshold)
+                    val voiceThreshold = (noiseFloor * 1.9).coerceIn(260.0, 1400.0)
+                    val continueThreshold = (voiceThreshold * 0.60).coerceAtLeast(160.0)
+                    val isNearFieldVoice = (speechLikeSpectrum &&
+                        (if (speechDetected) rms > continueThreshold else rms > voiceThreshold)) ||
+                        rms > (voiceThreshold * 1.45)
 
                     val normalized = if (isNearFieldVoice || speechDetected) {
-                        ((rms - 400.0) / 3600.0).coerceIn(0.0, 1.0).toFloat()
+                        ((rms - 120.0) / 2400.0).coerceIn(0.0, 1.0).toFloat()
                     } else {
-                        ((rms - 600.0) / 5200.0).coerceIn(0.0, 0.22).toFloat()
+                        ((rms - 120.0) / 3600.0).coerceIn(0.0, 0.25).toFloat()
                     }
                     withContext(Dispatchers.Main) { onAmplitude(normalized) }
 
@@ -430,8 +434,8 @@ class LiveAudioRecorder(private val context: Context) {
                         consecutiveVoiceFrames++
                         totalVoicedFrames++
                         lastVoiceAt = now
-                        // Require 4 consecutive 40ms frames (~160ms) of near-field human speech to reject distant noise
-                        if (!speechDetected && consecutiveVoiceFrames >= 4) {
+                        // Require 2 consecutive 40ms frames (~80ms) of clear speech so normal voices trigger instantly
+                        if (!speechDetected && consecutiveVoiceFrames >= 2) {
                             speechDetected = true
                             speechStartedAt = now
                             withContext(Dispatchers.Main) { onSpeechStarted() }
@@ -451,7 +455,8 @@ class LiveAudioRecorder(private val context: Context) {
                     } else {
                         consecutiveVoiceFrames = 0
                         if (!speechDetected) {
-                            noiseFloor = (noiseFloor * 0.94) + (rms * 0.06)
+                            val clampedRms = rms.coerceAtMost(noiseFloor * 2.2 + 200.0)
+                            noiseFloor = (noiseFloor * 0.94) + (clampedRms * 0.06)
                             if (preRollQueue.size >= PRE_ROLL_FRAMES) {
                                 preRollQueue.removeFirst()
                             }
@@ -459,7 +464,7 @@ class LiveAudioRecorder(private val context: Context) {
                         }
                     }
 
-                    // Record ONLY once near-field speech is detected (keeps audio crisp & trims room chatter)
+                    // Record ONLY once speech is detected (keeps audio crisp & trims room silence)
                     if (speechDetected) {
                         for (i in 0 until read) {
                             val s = shortBuf[i]
@@ -480,8 +485,8 @@ class LiveAudioRecorder(private val context: Context) {
                 if (cancelled) return@launch
 
                 val rawPcm = pcmOut.toByteArray()
-                val hasUsableAudio = rawPcm.size >= (SAMPLE_RATE * 2 * 0.42).toInt() &&
-                    ((speechDetected && totalVoicedFrames >= 5) || (manualFinishRequested && totalVoicedFrames >= 3))
+                val hasUsableAudio = rawPcm.size >= (SAMPLE_RATE * 2 * 0.28).toInt() &&
+                    ((speechDetected && totalVoicedFrames >= 3) || (manualFinishRequested && totalVoicedFrames >= 2))
                 if (!hasUsableAudio) {
                     withContext(Dispatchers.Main) {
                         onAmplitude(0f)
@@ -742,10 +747,10 @@ class LiveAudioRecorder(private val context: Context) {
     }
 
     private fun createBestRecorder(bufferSize: Int): AudioRecord? {
-        // Prioritize VOICE_RECOGNITION & MIC first so Android NEVER flips the speaker into muffled phone-call mode!
+        // Prioritize MIC first for full natural gain without triggering Android's muffled phone-call routing
         val sources = listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION
         )
         for (src in sources) {

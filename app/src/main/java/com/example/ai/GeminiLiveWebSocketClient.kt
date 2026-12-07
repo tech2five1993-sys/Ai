@@ -22,6 +22,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Persistent bidirectional WebSocket client compliant with the official Gemini Live API
@@ -42,7 +43,7 @@ class GeminiLiveWebSocketClient {
         private const val TAG = "GeminiLiveWS"
         private const val WS_ENDPOINT_BASE =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-        private const val SETUP_TIMEOUT_MS = 6_000L
+        private const val SETUP_TIMEOUT_MS = 3_500L
 
         val LIVE_AUDIO_MODELS = listOf(
             "models/gemini-3.8-live",
@@ -165,6 +166,7 @@ class GeminiLiveWebSocketClient {
     private val manualClose = AtomicBoolean(false)
     private val modelCandidateIndex = AtomicInteger(0)
     private val reconnectAttempts = AtomicInteger(0)
+    private val activeSocketGeneration = AtomicLong(0L)
 
     @Volatile private var cachedWorkingModel: String? = null
     @Volatile private var lastApiKey: String = ""
@@ -229,8 +231,10 @@ class GeminiLiveWebSocketClient {
 
         reconnectJob?.cancel()
         setupWatchdogJob?.cancel()
-        runCatching { webSocket?.close(1000, "Switching connection") }
+        val gen = activeSocketGeneration.incrementAndGet()
+        val oldSocket = webSocket
         webSocket = null
+        runCatching { oldSocket?.close(1000, "Switching connection") }
         isSetupComplete.set(false)
         userTranscriptBuffer.setLength(0)
         assistantTranscriptBuffer.setLength(0)
@@ -245,20 +249,12 @@ class GeminiLiveWebSocketClient {
 
         Log.i(TAG, "Opening persistent Gemini Live WebSocket with $modelId (voice=$lastVoiceName)")
 
-        // Watchdog guarantees we never hang waiting for setupComplete on an unsupported/stalled model
-        setupWatchdogJob = scope?.launch(Dispatchers.IO) {
-            delay(SETUP_TIMEOUT_MS)
-            if (!isSetupComplete.get() && !manualClose.get()) {
-                Log.w(TAG, "Gemini Live setup handshake timed out on $modelId")
-                isConnecting.set(false)
-                runCatching { webSocket?.cancel() }
-                webSocket = null
-                handleConnectionDrop(false, "Setup handshake timed out on $modelId")
-            }
-        }
-
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val createdSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                if (activeSocketGeneration.get() != gen) {
+                    runCatching { ws.close(1000, "Stale socket") }
+                    return
+                }
                 isConnecting.set(false)
                 val setupJson = buildSetupMessage(
                     modelId = modelId,
@@ -269,10 +265,12 @@ class GeminiLiveWebSocketClient {
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
+                if (activeSocketGeneration.get() != gen) return
                 handleIncomingMessage(text, modelId)
             }
 
             override fun onMessage(ws: WebSocket, bytes: okio.ByteString) {
+                if (activeSocketGeneration.get() != gen) return
                 handleIncomingMessage(bytes.utf8(), modelId)
             }
 
@@ -281,9 +279,12 @@ class GeminiLiveWebSocketClient {
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                // Ignore asynchronous close callbacks from previously replaced WebSockets!
+                if (activeSocketGeneration.get() != gen) return
                 setupWatchdogJob?.cancel()
                 val wasSetup = isSetupComplete.getAndSet(false)
                 isConnecting.set(false)
+                webSocket = null
                 VoiceLatencyTracker.markWsDisconnected("Closed ($code): $reason")
                 if (manualClose.get()) {
                     listener?.onClosed(reason)
@@ -293,9 +294,12 @@ class GeminiLiveWebSocketClient {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                // Ignore asynchronous failure callbacks from previously replaced WebSockets!
+                if (activeSocketGeneration.get() != gen) return
                 setupWatchdogJob?.cancel()
                 val wasSetup = isSetupComplete.getAndSet(false)
                 isConnecting.set(false)
+                webSocket = null
                 val errDetail = buildString {
                     append(t.localizedMessage ?: t.javaClass.simpleName)
                     if (response != null) append(" (HTTP ${response.code})")
@@ -305,6 +309,19 @@ class GeminiLiveWebSocketClient {
                 handleConnectionDrop(wasSetup, errDetail)
             }
         })
+        webSocket = createdSocket
+
+        // Watchdog guarantees we never hang waiting for setupComplete on an unsupported/stalled model
+        setupWatchdogJob = scope?.launch(Dispatchers.IO) {
+            delay(SETUP_TIMEOUT_MS)
+            if (activeSocketGeneration.get() == gen && !isSetupComplete.get() && !manualClose.get()) {
+                Log.w(TAG, "Gemini Live setup handshake timed out on $modelId")
+                isConnecting.set(false)
+                webSocket = null
+                runCatching { createdSocket.cancel() }
+                handleConnectionDrop(false, "Setup handshake timed out on $modelId")
+            }
+        }
     }
 
     private fun handleConnectionDrop(wasSetupPreviously: Boolean, reason: String) {
@@ -497,14 +514,16 @@ class GeminiLiveWebSocketClient {
 
     fun close() {
         manualClose.set(true)
+        activeSocketGeneration.incrementAndGet()
         isSetupComplete.set(false)
         isConnecting.set(false)
         setupWatchdogJob?.cancel()
         setupWatchdogJob = null
         reconnectJob?.cancel()
         reconnectJob = null
-        runCatching { webSocket?.close(1000, "Session ended") }
+        val oldSocket = webSocket
         webSocket = null
+        runCatching { oldSocket?.close(1000, "Session ended") }
         VoiceLatencyTracker.markWsDisconnected()
     }
 }

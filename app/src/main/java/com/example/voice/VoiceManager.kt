@@ -292,11 +292,19 @@ class VoiceManager(
         val allVoices = runCatching { engine.voices }.getOrNull().orEmpty()
         val filtered = allVoices
             .filter { v ->
+                val notInstalled = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true
                 val lang = v.locale?.language?.lowercase().orEmpty()
                 val country = v.locale?.country?.uppercase().orEmpty()
-                (lang == "hi") || (lang == "en" && (country == "IN" || country == "US" || country == "GB"))
+                !notInstalled && ((lang == "hi") || (lang == "en" && (country == "IN" || country == "US" || country == "GB")))
             }
-            .sortedWith(compareBy<Voice>({ it.locale?.language != "hi" }, { it.locale?.country != "IN" }, { it.name }))
+            .sortedWith(
+                compareBy<Voice>(
+                    { it.isNetworkConnectionRequired },
+                    { it.locale?.language != "hi" },
+                    { it.locale?.country != "IN" },
+                    { it.name }
+                )
+            )
             .mapIndexed { idx, v ->
                 val lower = v.name.lowercase()
                 val gender = inferVoiceGender(lower, idx)
@@ -1141,9 +1149,16 @@ class VoiceManager(
         val uid = UUID.randomUUID().toString()
         utteranceTextMap[uid] = spoken
         val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, activeSettings.voiceVolume.coerceIn(0.1f, 1.0f))
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, activeSettings.voiceVolume.coerceIn(0.25f, 1.0f))
         }
-        tts?.speak(spoken, mode, params, uid)
+        val res = tts?.speak(spoken, mode, params, uid)
+        if (res == TextToSpeech.ERROR) {
+            // Selected OEM voice failed -> fall back immediately to default local Hindi/English locale
+            runCatching {
+                tts?.language = if (activeSettings.language == YasminLanguage.ENGLISH) Locale.US else Locale("hi", "IN")
+                tts?.speak(spoken, mode, params, uid)
+            }
+        }
     }
 
     fun finishStreamingSpeech() {
@@ -1253,6 +1268,7 @@ class VoiceManager(
         }
 
         val allEngineVoices = runCatching { engine.voices }.getOrNull().orEmpty()
+            .filter { v -> v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true }
         val chosenVoiceObj = if (settings.selectedSystemVoiceName.isNotBlank()) {
             allEngineVoices.firstOrNull { it.name == settings.selectedSystemVoiceName }
         } else {
@@ -1261,15 +1277,18 @@ class VoiceManager(
                 YasminLanguage.ENGLISH -> listOf("en", "hi")
                 YasminLanguage.HINGLISH, YasminLanguage.AUTO -> listOf("hi", "en")
             }
+            // Prefer local offline-installed voices first so TTS never fails silently
+            val localVoices = _systemVoices.value.filter { !it.isNetwork }
+            val pool = localVoices.ifEmpty { _systemVoices.value }
             var matchedItem: SystemTtsVoiceItem? = null
             for (langPrefix in preferredLangs) {
-                matchedItem = _systemVoices.value.firstOrNull {
+                matchedItem = pool.firstOrNull {
                     it.localeTag.startsWith(langPrefix) && it.gender == preset.gender
                 }
                 if (matchedItem != null) break
             }
             if (matchedItem == null) {
-                matchedItem = _systemVoices.value.firstOrNull { it.gender == preset.gender }
+                matchedItem = pool.firstOrNull { it.gender == preset.gender }
             }
             matchedItem?.let { m -> allEngineVoices.firstOrNull { it.name == m.voiceName } }
         }
@@ -1318,9 +1337,15 @@ class VoiceManager(
         val uid = UUID.randomUUID().toString()
         utteranceTextMap[uid] = spoken
         val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, settings.voiceVolume.coerceIn(0.1f, 1.0f))
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, settings.voiceVolume.coerceIn(0.25f, 1.0f))
         }
-        tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, uid)
+        val res = tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, uid)
+        if (res == TextToSpeech.ERROR) {
+            runCatching {
+                tts?.language = if (settings.language == YasminLanguage.ENGLISH) Locale.US else Locale("hi", "IN")
+                tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, uid)
+            }
+        }
     }
 
     private fun sanitizeForSpeech(text: String): String = text
